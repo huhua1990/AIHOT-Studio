@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   studioApi,
+  type CockpitReport,
   type CompatibilityAuditReport,
   type HostConfig,
   type SceneLogsResponse,
@@ -19,6 +20,7 @@ type RuntimeFilter = "all" | "local" | "docker";
 
 const PHASE_LABELS: Record<string, string> = {
   applied: "运行中",
+  stopped: "已停止",
   failed: "异常",
   downloading: "下载中",
   building: "构建中",
@@ -42,6 +44,7 @@ function getRuntimeBadge(mode?: "local" | "docker") {
 function getStatusBadge(scene: SceneSummary) {
   const phase = scene.heartbeat?.phase;
   if (phase === "applied") return { label: "运行中", className: "badge-L1" };
+  if (phase === "stopped") return { label: "已停止", className: "badge-neutral" };
   if (phase === "failed") return { label: "异常", className: "badge-L3" };
   if (phase) return { label: PHASE_LABELS[phase] ?? phase, className: "badge-L2" };
   if (scene.activeVersion) return { label: "待连接", className: "badge-teal" };
@@ -50,7 +53,8 @@ function getStatusBadge(scene: SceneSummary) {
 
 export function AuditHostsView({ scenes, onRefresh, onOpenScene, onNotify }: AuditHostsViewProps) {
   const [modeFilter, setModeFilter] = useState<RuntimeFilter>("all");
-  const [restartingId, setRestartingId] = useState<string | null>(null);
+  const [busySceneId, setBusySceneId] = useState<string | null>(null);
+  const [workerBusyId, setWorkerBusyId] = useState<string | null>(null);
 
   // Logs modal state
   const [logScene, setLogScene] = useState<SceneSummary | null>(null);
@@ -62,6 +66,9 @@ export function AuditHostsView({ scenes, onRefresh, onOpenScene, onNotify }: Aud
   const [targetVersion, setTargetVersion] = useState("1.1.0");
   const [auditing, setAuditing] = useState(false);
   const [auditReport, setAuditReport] = useState<CompatibilityAuditReport | null>(null);
+
+  // Cockpit metrics state
+  const [cockpit, setCockpit] = useState<CockpitReport | null>(null);
 
   // Host form state
   const [hosts, setHosts] = useState<HostConfig[]>([]);
@@ -75,6 +82,11 @@ export function AuditHostsView({ scenes, onRefresh, onOpenScene, onNotify }: Aud
   const [sshUser, setSshUser] = useState("root");
   const [sshPort, setSshPort] = useState("22");
   const [scenesRoot, setScenesRoot] = useState("/srv/aihot-platform/scenes");
+  const [engineRepoPath, setEngineRepoPath] = useState("");
+  const [engineRef, setEngineRef] = useState("dev");
+  const [pgAdminUrl, setPgAdminUrl] = useState("");
+  const [pgContainer, setPgContainer] = useState("");
+  const [portRangeStart, setPortRangeStart] = useState("3001");
 
   const loadHosts = useCallback(async () => {
     try {
@@ -85,9 +97,25 @@ export function AuditHostsView({ scenes, onRefresh, onOpenScene, onNotify }: Aud
     }
   }, [onNotify]);
 
+  const loadCockpit = useCallback(async () => {
+    try {
+      const res = await studioApi.getCockpit();
+      setCockpit(res);
+    } catch {
+      // Keep UI functional even if DB telemetry is unavailable.
+    }
+  }, []);
+
   useEffect(() => {
     void loadHosts();
-  }, [loadHosts]);
+    void loadCockpit();
+  }, [loadHosts, loadCockpit]);
+
+  const metricsMap = useMemo(() => {
+    const map = new Map<string, CockpitReport["scenes"][number]>();
+    for (const m of cockpit?.scenes ?? []) map.set(m.sceneId, m);
+    return map;
+  }, [cockpit]);
 
   const loadLogs = useCallback(
     async (sceneId: string, role: "api" | "worker") => {
@@ -111,8 +139,58 @@ export function AuditHostsView({ scenes, onRefresh, onOpenScene, onNotify }: Aud
     void loadLogs(scene.id, "api");
   }
 
+  async function handleStart(scene: SceneSummary) {
+    setBusySceneId(scene.id);
+    try {
+      const res = await studioApi.startScene(scene.id);
+      onNotify(
+        res.autoPublished
+          ? `已自动发布并启动「${scene.displayName}」（:${res.apiPort}）`
+          : `正在启动「${scene.displayName}」（:${res.apiPort}）`,
+      );
+      await onRefresh();
+      window.setTimeout(() => void onRefresh(), 3000);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusySceneId(null);
+    }
+  }
+
+  async function handleStop(scene: SceneSummary) {
+    setBusySceneId(scene.id);
+    try {
+      await studioApi.stopScene(scene.id);
+      onNotify(`已停止「${scene.displayName}」`);
+      await onRefresh();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusySceneId(null);
+    }
+  }
+
+  async function handleToggleWorker(scene: SceneSummary) {
+    const curr = Boolean(scene.heartbeat?.workerEnabled ?? scene.workerEnabled);
+    setWorkerBusyId(scene.id);
+    try {
+      const res = await studioApi.setSceneWorker(scene.id, !curr);
+      onNotify(
+        res.restarted
+          ? `已${res.workerEnabled ? "开启" : "关闭"}「${scene.displayName}」后台任务并自动生效`
+          : `已保存「${scene.displayName}」后台任务开关，下次启动生效`,
+      );
+      await onRefresh();
+      if (res.restarted) window.setTimeout(() => void onRefresh(), 2500);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setWorkerBusyId(null);
+    }
+  }
+
   async function handleRestart(scene: SceneSummary) {
-    setRestartingId(scene.id);
+    setBusySceneId(scene.id);
     try {
       await studioApi.restartScene(scene.id);
       onNotify(`已向「${scene.displayName}」发送优雅重启指令`);
@@ -120,7 +198,7 @@ export function AuditHostsView({ scenes, onRefresh, onOpenScene, onNotify }: Aud
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
-      setRestartingId(null);
+      setBusySceneId(null);
     }
   }
 
@@ -154,6 +232,11 @@ export function AuditHostsView({ scenes, onRefresh, onOpenScene, onNotify }: Aud
     setSshUser(h.sshUser ?? "root");
     setSshPort(String(h.sshPort ?? 22));
     setScenesRoot(h.scenesRoot);
+    setEngineRepoPath(h.engineRepoPath ?? "");
+    setEngineRef(h.engineRef ?? "dev");
+    setPgAdminUrl(h.pgAdminUrl ?? "");
+    setPgContainer(h.pgContainer ?? "");
+    setPortRangeStart(String(h.portRangeStart ?? 3001));
     setHostModalOpen(true);
   }
 
@@ -167,6 +250,11 @@ export function AuditHostsView({ scenes, onRefresh, onOpenScene, onNotify }: Aud
     setSshUser("root");
     setSshPort("22");
     setScenesRoot("/srv/aihot-platform/scenes");
+    setEngineRepoPath("");
+    setEngineRef("dev");
+    setPgAdminUrl("");
+    setPgContainer("");
+    setPortRangeStart("3001");
   }
 
   async function saveHost(e: React.FormEvent) {
@@ -177,6 +265,15 @@ export function AuditHostsView({ scenes, onRefresh, onOpenScene, onNotify }: Aud
         label: label.trim() || hostId.trim(),
         kind: hostKind,
         runtimeMode: hostRuntimeMode,
+        ...(hostRuntimeMode === "local"
+          ? {
+              engineRepoPath: engineRepoPath.trim() || undefined,
+              engineRef: engineRef.trim() || "dev",
+              pgAdminUrl: pgAdminUrl.trim() || undefined,
+              pgContainer: pgContainer.trim() || undefined,
+              portRangeStart: Number(portRangeStart) || 3001,
+            }
+          : {}),
         ...(hostKind === "ssh"
           ? {
               sshHost: sshHost.trim(),
@@ -225,7 +322,7 @@ export function AuditHostsView({ scenes, onRefresh, onOpenScene, onNotify }: Aud
     <div className="page-wrap">
       <header className="page-head">
         <div className="page-head-title">
-          <h1>运维</h1>
+          <h1>驾驶舱</h1>
           <InfoTip
             title="双模运维中心"
             content="统一纳管「本机进程（无 Docker）」与「Docker 容器」两种运行方式：上方直接查看并运维所有运行场景，下方维护宿主机节点与发版前兼容性巡检。"
@@ -260,6 +357,40 @@ export function AuditHostsView({ scenes, onRefresh, onOpenScene, onNotify }: Aud
       </header>
 
       <div className="section-stack">
+        {/* 0. 多场景运营驾驶舱 */}
+        {cockpit && (
+          <div className="cockpit-grid">
+            <div className="cockpit-card">
+              <span className="cockpit-label">24 小时抓取量</span>
+              <span className="cockpit-value">{cockpit.totals.articles24h}</span>
+              <span className="cockpit-sub">累计文章 {cockpit.totals.articlesTotal} · 事件 {cockpit.totals.storiesTotal}</span>
+            </div>
+            <div className="cockpit-card accent-emerald">
+              <span className="cockpit-label">24 小时精选通过率</span>
+              <span className="cockpit-value">{cockpit.totals.selectRate24h}%</span>
+              <span className="cockpit-sub">
+                24h 精选 {cockpit.totals.selected24h} 条 · 累计 {cockpit.totals.selectedTotal} 条
+              </span>
+            </div>
+            <div className="cockpit-card accent-amber">
+              <span className="cockpit-label">24 小时模型调用</span>
+              <span className="cockpit-value">{cockpit.totals.llmCalls24h}</span>
+              <span className="cockpit-sub">
+                费用 {cockpit.totals.llmCurrency} {cockpit.totals.llmCost24h.toFixed(4)}
+              </span>
+            </div>
+            <div className={`cockpit-card ${cockpit.totals.failingSources > 0 ? "accent-vermilion" : "accent-emerald"}`}>
+              <span className="cockpit-label">场景在线与信源健康</span>
+              <span className="cockpit-value">
+                {cockpit.totals.onlineScenes}/{cockpit.totals.sceneCount}
+              </span>
+              <span className="cockpit-sub">
+                启用信源 {cockpit.totals.enabledSources} · 异常 {cockpit.totals.failingSources}
+              </span>
+            </div>
+          </div>
+        )}
+
         {/* 1. 运行场景（置顶核心运维视图） */}
         <div className="card">
           <div className="card-header">
@@ -273,7 +404,8 @@ export function AuditHostsView({ scenes, onRefresh, onOpenScene, onNotify }: Aud
               onClick={() => {
                 void onRefresh();
                 void loadHosts();
-                onNotify("已刷新运行状态");
+                void loadCockpit();
+                onNotify("已刷新运行状态与运营指标");
               }}
             >
               刷新状态
@@ -313,16 +445,18 @@ export function AuditHostsView({ scenes, onRefresh, onOpenScene, onNotify }: Aud
                         )}
                       </td>
                       <td>
-                        <span className={`badge ${st.className}`}>
-                          <span className="dot" />
-                          {st.label}
-                        </span>
-                        <div className="mono" style={{ fontSize: 11.5, color: "var(--ink-muted)", marginTop: 3 }}>
-                          {hb?.appliedVersion
-                            ? `v${hb.appliedVersion}`
-                            : scene.activeVersion
-                              ? `v${scene.activeVersion}`
-                              : "未发布"}
+                        <div className="status-cell">
+                          <span className={`badge ${st.className}`}>
+                            <span className="dot" />
+                            {st.label}
+                          </span>
+                          <span className="mono" style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
+                            {hb?.appliedVersion
+                              ? `v${hb.appliedVersion}`
+                              : scene.activeVersion
+                                ? `v${scene.activeVersion}`
+                                : "未发布"}
+                          </span>
                         </div>
                       </td>
                       <td style={{ fontSize: 12.5 }}>
@@ -340,18 +474,44 @@ export function AuditHostsView({ scenes, onRefresh, onOpenScene, onNotify }: Aud
                                   {openUrl}
                                 </a>
                               )}
-                              <span
-                                className={`badge ${hb.workerEnabled ? "badge-L1" : "badge-neutral"}`}
-                                style={{ fontSize: 10.5, padding: "1px 7px" }}
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={Boolean(hb.workerEnabled)}
+                                className={`worker-switch ${hb.workerEnabled ? "on" : ""}`}
+                                disabled={workerBusyId === scene.id}
+                                title={hb.workerEnabled ? "点击关闭后台抓取与总结 Worker" : "点击开启后台抓取与总结 Worker"}
+                                onClick={() => void handleToggleWorker(scene)}
                               >
-                                Worker {hb.workerEnabled ? "运行中" : "未开启"}
-                              </span>
+                                <span className="worker-switch-track">
+                                  <span className="worker-switch-thumb" />
+                                </span>
+                                <span>
+                                  {workerBusyId === scene.id
+                                    ? "切换中…"
+                                    : hb.workerEnabled
+                                      ? "Worker 已开启"
+                                      : "Worker 已关闭"}
+                                </span>
+                              </button>
                             </div>
                             {hb.sceneDir && (
                               <span className="mono" style={{ fontSize: 11, color: "var(--ink-muted)" }}>
                                 {hb.sceneDir}
                               </span>
                             )}
+                            {(() => {
+                              const m = metricsMap.get(scene.id);
+                              if (!m || !m.available) return null;
+                              const rate = m.articles24h > 0 ? ((m.selected24h / m.articles24h) * 100).toFixed(1) : "0.0";
+                              return (
+                                <span style={{ fontSize: 11, color: "var(--ink-soft)" }}>
+                                  24h 抓取 <strong>{m.articles24h}</strong> · 精选 <strong>{m.selected24h}</strong> ({rate}%) · 调用{" "}
+                                  <strong>{m.llmCalls24h}</strong>
+                                  {m.latestDailyKey ? ` · 日报 ${m.latestDailyKey}` : ""}
+                                </span>
+                              );
+                            })()}
                           </div>
                         ) : (
                           <div>
@@ -366,26 +526,57 @@ export function AuditHostsView({ scenes, onRefresh, onOpenScene, onNotify }: Aud
                         {formatTime(hb?.lastSeenAt)}
                       </td>
                       <td>
-                        <div className="chip-row">
-                          {openUrl && (
-                            <a href={openUrl} target="_blank" rel="noreferrer" className="btn btn-sm" style={{ textDecoration: "none" }}>
-                              打开站点
-                            </a>
-                          )}
-                          <button type="button" className="btn btn-sm" onClick={() => openLogsModal(scene)}>
-                            日志
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            disabled={!hb || restartingId === scene.id}
-                            onClick={() => void handleRestart(scene)}
-                          >
-                            {restartingId === scene.id ? "重启中…" : "重启"}
-                          </button>
-                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => onOpenScene(scene.id)}>
-                            配置
-                          </button>
+                        <div className="ops-actions-stack">
+                          <div className="ops-actions-row">
+                            {hb?.phase === "applied" ? (
+                              <>
+                                {openUrl && (
+                                  <a
+                                    href={openUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="btn btn-sm"
+                                    style={{ textDecoration: "none" }}
+                                  >
+                                    打开站点
+                                  </a>
+                                )}
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  disabled={busySceneId === scene.id}
+                                  onClick={() => void handleStop(scene)}
+                                >
+                                  {busySceneId === scene.id ? "停止中…" : "停止"}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  disabled={busySceneId === scene.id}
+                                  onClick={() => void handleRestart(scene)}
+                                >
+                                  重启
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn btn-primary btn-sm"
+                                disabled={busySceneId === scene.id}
+                                onClick={() => void handleStart(scene)}
+                              >
+                                {busySceneId === scene.id ? "启动中…" : "启动"}
+                              </button>
+                            )}
+                          </div>
+                          <div className="ops-actions-row">
+                            <button type="button" className="btn btn-sm" onClick={() => openLogsModal(scene)}>
+                              日志
+                            </button>
+                            <button type="button" className="btn btn-sm" onClick={() => onOpenScene(scene.id)}>
+                              配置
+                            </button>
+                          </div>
                         </div>
                       </td>
                     </tr>
@@ -658,6 +849,59 @@ export function AuditHostsView({ scenes, onRefresh, onOpenScene, onNotify }: Aud
                   placeholder="场景根目录，如 /Users/huhua/study/ai/aihot-scenes"
                 />
               </div>
+              {hostRuntimeMode === "local" && (
+                <>
+                  <div className="field full">
+                    <label>
+                      AIHOT 引擎仓库路径
+                      <InfoTip content="点击「启动」时自动以 git worktree 只读检出独立运行副本，不会修改原仓库。" />
+                    </label>
+                    <input
+                      className="input mono"
+                      value={engineRepoPath}
+                      onChange={(e) => setEngineRepoPath(e.target.value)}
+                      placeholder="/Users/huhua/study/ai/AIHOT"
+                    />
+                  </div>
+                  <div className="field">
+                    <label>默认引擎分支</label>
+                    <input
+                      className="input mono"
+                      value={engineRef}
+                      onChange={(e) => setEngineRef(e.target.value)}
+                      placeholder="dev"
+                    />
+                  </div>
+                  <div className="field">
+                    <label>起始端口</label>
+                    <input
+                      className="input mono"
+                      type="number"
+                      value={portRangeStart}
+                      onChange={(e) => setPortRangeStart(e.target.value)}
+                      placeholder="3001"
+                    />
+                  </div>
+                  <div className="field">
+                    <label>PostgreSQL 管理连接</label>
+                    <input
+                      className="input mono"
+                      value={pgAdminUrl}
+                      onChange={(e) => setPgAdminUrl(e.target.value)}
+                      placeholder="postgres://aihot:aihot@127.0.0.1:5432"
+                    />
+                  </div>
+                  <div className="field">
+                    <label>PG 容器名（选填）</label>
+                    <input
+                      className="input mono"
+                      value={pgContainer}
+                      onChange={(e) => setPgContainer(e.target.value)}
+                      placeholder="如：aihot-dev-db"
+                    />
+                  </div>
+                </>
+              )}
               <div className="field full row-between" style={{ marginTop: 6, justifyContent: "flex-end", gap: 10 }}>
                 <button
                   type="button"

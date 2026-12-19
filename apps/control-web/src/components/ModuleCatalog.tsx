@@ -6,7 +6,7 @@ export function ModuleCatalog({ modules }: { modules: ModuleMeta[] }) {
     <div className="page-wrap">
       <header className="page-head">
         <div className="page-head-title">
-          <h1>模块</h1>
+          <h1>插件库</h1>
           <InfoTip
             title="可复用公共模块"
             content="一次开发、多场景按需勾选启用并注入参数。所有模块均自动扫描注册表，编译时自动装配到对应场景中。"

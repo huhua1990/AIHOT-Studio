@@ -1,6 +1,6 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { existsSync, openSync, closeSync } from "node:fs";
-import { cp, lstat, mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, cp, lstat, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { BuildContext, RuntimeExecutor } from "./docker.ts";
@@ -43,6 +43,21 @@ function parseDotEnv(content: string): Record<string, string> {
     out[key] = val;
   }
   return out;
+}
+
+async function backfillMissingFiles(destDir: string, fallbackDir: string): Promise<void> {
+  if (!existsSync(fallbackDir)) return;
+  await mkdir(destDir, { recursive: true });
+  const entries = await readdir(fallbackDir, { withFileTypes: true });
+  for (const entry of entries) {
+    const src = path.join(fallbackDir, entry.name);
+    const dst = path.join(destDir, entry.name);
+    if (entry.isDirectory()) {
+      await backfillMissingFiles(dst, src);
+    } else if (entry.isFile() && !existsSync(dst)) {
+      await copyFile(src, dst);
+    }
+  }
 }
 
 async function syncDirectory(destDir: string, srcDir: string): Promise<void> {
@@ -191,11 +206,23 @@ export class LocalProcessExecutor implements RuntimeExecutor {
     const siteTarget = path.join(targetBaseDir, "site");
     if (existsSync(siteTarget)) {
       await syncDirectory(path.join(this.engineDir, "site"), siteTarget);
+      await backfillMissingFiles(
+        path.join(this.engineDir, "site", "public"),
+        path.join(this.engineDir, "site.orig", "public"),
+      );
+      await backfillMissingFiles(
+        path.join(this.engineDir, "site", "brand"),
+        path.join(this.engineDir, "site.orig", "brand"),
+      );
     }
 
     const industryTarget = path.join(targetBaseDir, "industry");
     if (existsSync(industryTarget)) {
       await syncDirectory(path.join(this.engineDir, "industry"), industryTarget);
+      await backfillMissingFiles(
+        path.join(this.engineDir, "industry", "prompts"),
+        path.join(this.engineDir, "industry.orig", "prompts"),
+      );
     }
 
     if (includeWebBuild) {

@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 560" width="1200" height="560" role="img" aria-label="AIHOT Studio 架构总览图">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 580" width="1200" height="580" role="img" aria-label="AIHOT Studio 架构总览图">
   <defs>
     <linearGradient id="canvasBg" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#faf8f3"/>
@@ -21,168 +21,168 @@
     <marker id="arrTeal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
       <path d="M 1 1 L 9 5 L 1 9 z" fill="#0f5c66"/>
     </marker>
-    <marker id="arrEmerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+    <marker id="arrEmerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
       <path d="M 1 1 L 9 5 L 1 9 z" fill="#177245"/>
     </marker>
-    <marker id="arrAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
       <path d="M 1 1 L 9 5 L 1 9 z" fill="#a8640b"/>
     </marker>
-    <marker id="arrVerm" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+    <marker id="arrVerm" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
       <path d="M 1 1 L 9 5 L 1 9 z" fill="#c84b31"/>
     </marker>
   </defs>
 
-  <!-- Background -->
-  <rect x="2" y="2" width="1196" height="556" rx="22" fill="url(#canvasBg)" stroke="#d9d1c2" stroke-width="1.5"/>
-  <rect x="2" y="2" width="1196" height="556" rx="22" fill="url(#grid)"/>
+  <rect x="2" y="2" width="1196" height="576" rx="22" fill="url(#canvasBg)" stroke="#d9d1c2" stroke-width="1.5"/>
+  <rect x="2" y="2" width="1196" height="576" rx="22" fill="url(#grid)"/>
 
   <!-- Header -->
-  <text x="48" y="42" fill="#c84b31" font-family="'SF Mono', Menlo, monospace" font-size="11" font-weight="600" letter-spacing="1.6">SYSTEM ARCHITECTURE</text>
-  <text x="48" y="68" fill="#17191a" font-family="Georgia, 'Noto Serif SC', serif" font-size="24" font-weight="700">控制面编排 · 分级热生效 · 双模多场景运行架构</text>
+  <text x="48" y="42" fill="#c84b31" font-family="'SF Mono', Menlo, monospace" font-size="11" font-weight="600" letter-spacing="1.6">SYSTEM ARCHITECTURE · V2</text>
+  <text x="48" y="68" fill="#17191a" font-family="Georgia, 'Noto Serif SC', serif" font-size="24" font-weight="700">零命令行全自动编排 · 分级热生效 · 双模多场景驾驶舱</text>
   <line x1="48" y1="82" x2="1152" y2="82" stroke="#dcd4c5" stroke-width="1"/>
 
   <!-- Column Headers -->
-  <text x="150" y="108" text-anchor="middle" fill="#6b7275" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.8">① 控制面（Control Plane）</text>
-  <text x="448" y="108" text-anchor="middle" fill="#6b7275" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.8">② 校验 · 编译 · 快照</text>
-  <text x="738" y="108" text-anchor="middle" fill="#6b7275" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.8">③ 双模 Sidecar 代理</text>
-  <text x="1020" y="108" text-anchor="middle" fill="#6b7275" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.8">④ 隔离场景实例</text>
+  <text x="156" y="108" text-anchor="middle" fill="#6b7275" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.8">① 控制面（场景工坊 · 插件库 · 驾驶舱）</text>
+  <text x="454" y="108" text-anchor="middle" fill="#6b7275" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.8">② 校验 · 编译 · 快照</text>
+  <text x="742" y="108" text-anchor="middle" fill="#6b7275" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.8">③ 自动编排 &amp; 双模 Sidecar</text>
+  <text x="1020" y="108" text-anchor="middle" fill="#6b7275" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.8">④ 隔离场景矩阵</text>
 
   <!-- Layer 1: Control Plane -->
   <g transform="translate(48, 124)" filter="url(#sh)">
-    <rect x="0" y="0" width="204" height="316" rx="16" fill="#ffffff" stroke="#d9d1c2" stroke-width="1.2"/>
-    <rect x="0" y="0" width="204" height="5" rx="2.5" fill="url(#tealBar)"/>
-    <text x="18" y="34" fill="#17191a" font-family="Georgia, 'PingFang SC', serif" font-size="16" font-weight="700">AIHOT Studio</text>
-    <text x="18" y="52" fill="#767d80" font-family="'SF Mono', Menlo, monospace" font-size="10.5">React 19 · Fastify 5</text>
+    <rect x="0" y="0" width="216" height="332" rx="16" fill="#ffffff" stroke="#d9d1c2" stroke-width="1.2"/>
+    <rect x="0" y="0" width="216" height="5" rx="2.5" fill="url(#tealBar)"/>
+    <text x="18" y="33" fill="#17191a" font-family="Georgia, 'PingFang SC', serif" font-size="16" font-weight="700">AIHOT Studio</text>
+    <text x="18" y="51" fill="#767d80" font-family="'SF Mono', Menlo, monospace" font-size="10.5">React 19 · Fastify 5</text>
 
-    <rect x="16" y="70" width="172" height="44" rx="9" fill="#f6f3ed" stroke="#e2dacb"/>
-    <text x="28" y="89" fill="#17191a" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12.5" font-weight="600">场景总览 &amp; 4 种建站</text>
-    <text x="28" y="105" fill="#767d80" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5">提取 / AI 生成 / 模板 / 克隆</text>
+    <rect x="16" y="68" width="184" height="48" rx="9" fill="#f6f3ed" stroke="#e2dacb"/>
+    <text x="28" y="88" fill="#17191a" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12.5" font-weight="600">场景工坊（6 种建站）</text>
+    <text x="28" y="105" fill="#767d80" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5">5 套蓝图 · 提取 · AI · 导入包</text>
 
-    <rect x="16" y="124" width="172" height="44" rx="9" fill="#e6f2f3" stroke="#b9d6d9"/>
-    <text x="28" y="143" fill="#0f5c66" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12.5" font-weight="600">6 步流程化工作台</text>
-    <text x="28" y="159" fill="#2d6e77" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5">品牌 · 信源 · 提示词 · 发布</text>
+    <rect x="16" y="126" width="184" height="48" rx="9" fill="#e6f2f3" stroke="#b9d6d9"/>
+    <text x="28" y="146" fill="#0f5c66" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12.5" font-weight="600">6 步工作台</text>
+    <text x="28" y="163" fill="#2d6e77" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5">信源体检 · 提示词试跑 · 回滚</text>
 
-    <rect x="16" y="178" width="172" height="44" rx="9" fill="#f6f3ed" stroke="#e2dacb"/>
-    <text x="28" y="197" fill="#17191a" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12.5" font-weight="600">公共模块与密钥托管</text>
-    <text x="28" y="213" fill="#767d80" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5">registry · AES-256-GCM</text>
+    <rect x="16" y="184" width="184" height="48" rx="9" fill="#f6f3ed" stroke="#e2dacb"/>
+    <text x="28" y="204" fill="#17191a" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12.5" font-weight="600">插件库 &amp; 密钥托管</text>
+    <text x="28" y="221" fill="#767d80" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5">registry · AES-256-GCM</text>
 
-    <rect x="16" y="232" width="172" height="44" rx="9" fill="#faeae6" stroke="#eac5bc"/>
-    <text x="28" y="251" fill="#c84b31" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12.5" font-weight="600">双模运维中心</text>
-    <text x="28" y="267" fill="#9c4230" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5">日志 · 重启 · 宿主机 · 巡检</text>
+    <rect x="16" y="242" width="184" height="48" rx="9" fill="#faeae6" stroke="#eac5bc"/>
+    <text x="28" y="262" fill="#c84b31" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12.5" font-weight="600">驾驶舱（双模运维）</text>
+    <text x="28" y="279" fill="#9c4230" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5">KPI · 起停 · Worker · 日志</text>
 
-    <text x="102" y="299" text-anchor="middle" fill="#767d80" font-family="'SF Mono', Menlo, monospace" font-size="10.5">http://127.0.0.1:4100</text>
+    <text x="108" y="314" text-anchor="middle" fill="#767d80" font-family="'SF Mono', Menlo, monospace" font-size="10.5">http://127.0.0.1:4100</text>
   </g>
 
-  <!-- Layer 2: Pipeline -->
-  <g transform="translate(316, 124)">
+  <!-- Layer 2: Compile Pipeline -->
+  <g transform="translate(324, 124)">
     <g filter="url(#sh)">
-      <rect x="0" y="0" width="264" height="62" rx="12" fill="#ffffff" stroke="#d9d1c2" stroke-width="1.2"/>
-      <text x="18" y="27" fill="#0f5c66" font-family="'SF Mono', Menlo, monospace" font-size="10.5" font-weight="600">SCENE BUNDLE</text>
-      <text x="18" y="47" fill="#17191a" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="13" font-weight="600">声明式 JSON + Markdown 场景包</text>
+      <rect x="0" y="0" width="260" height="66" rx="12" fill="#ffffff" stroke="#d9d1c2" stroke-width="1.2"/>
+      <text x="18" y="28" fill="#0f5c66" font-family="'SF Mono', Menlo, monospace" font-size="10.5" font-weight="600">SCENE BUNDLE</text>
+      <text x="18" y="49" fill="#17191a" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="13" font-weight="600">JSON + Markdown 声明式场景包</text>
     </g>
 
-    <line x1="132" y1="62" x2="132" y2="82" stroke="#0f5c66" stroke-width="1.6" marker-end="url(#arrTeal)"/>
+    <line x1="130" y1="66" x2="130" y2="86" stroke="#0f5c66" stroke-width="1.6" marker-end="url(#arrTeal)"/>
 
-    <g transform="translate(0, 84)" filter="url(#sh)">
-      <rect x="0" y="0" width="264" height="62" rx="12" fill="#ffffff" stroke="#d9d1c2" stroke-width="1.2"/>
-      <text x="18" y="27" fill="#c84b31" font-family="'SF Mono', Menlo, monospace" font-size="10.5" font-weight="600">VALIDATOR</text>
-      <text x="18" y="47" fill="#17191a" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="13" font-weight="600">Schema · 引用完整性 · 模块校验</text>
+    <g transform="translate(0, 88)" filter="url(#sh)">
+      <rect x="0" y="0" width="260" height="66" rx="12" fill="#ffffff" stroke="#d9d1c2" stroke-width="1.2"/>
+      <text x="18" y="28" fill="#c84b31" font-family="'SF Mono', Menlo, monospace" font-size="10.5" font-weight="600">VALIDATOR</text>
+      <text x="18" y="49" fill="#17191a" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="13" font-weight="600">Schema · 引用完整性 · 模块校验</text>
     </g>
 
-    <line x1="132" y1="146" x2="132" y2="166" stroke="#0f5c66" stroke-width="1.6" marker-end="url(#arrTeal)"/>
+    <line x1="130" y1="154" x2="130" y2="174" stroke="#0f5c66" stroke-width="1.6" marker-end="url(#arrTeal)"/>
 
-    <g transform="translate(0, 168)" filter="url(#sh)">
-      <rect x="0" y="0" width="264" height="62" rx="12" fill="#ffffff" stroke="#d9d1c2" stroke-width="1.2"/>
-      <text x="18" y="27" fill="#0f5c66" font-family="'SF Mono', Menlo, monospace" font-size="10.5" font-weight="600">COMPILER</text>
-      <text x="18" y="47" fill="#17191a" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="13" font-weight="600">确定性编译 → site/ &amp; industry/</text>
+    <g transform="translate(0, 176)" filter="url(#sh)">
+      <rect x="0" y="0" width="260" height="66" rx="12" fill="#ffffff" stroke="#d9d1c2" stroke-width="1.2"/>
+      <text x="18" y="28" fill="#0f5c66" font-family="'SF Mono', Menlo, monospace" font-size="10.5" font-weight="600">COMPILER</text>
+      <text x="18" y="49" fill="#17191a" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="13" font-weight="600">自动补齐品牌件 → 确定性产物</text>
     </g>
 
-    <line x1="132" y1="230" x2="132" y2="250" stroke="#0f5c66" stroke-width="1.6" marker-end="url(#arrTeal)"/>
+    <line x1="130" y1="242" x2="130" y2="262" stroke="#0f5c66" stroke-width="1.6" marker-end="url(#arrTeal)"/>
 
-    <g transform="translate(0, 252)" filter="url(#sh)">
-      <rect x="0" y="0" width="264" height="64" rx="12" fill="url(#darkBox)"/>
-      <text x="18" y="27" fill="#7fd3dc" font-family="'SF Mono', Menlo, monospace" font-size="10.5" font-weight="600">RELEASE SNAPSHOT + DIFF</text>
-      <text x="18" y="48" fill="#ffffff" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="13" font-weight="600">不可变 tar.gz · SHA-256 · 一键回滚</text>
+    <g transform="translate(0, 264)" filter="url(#sh)">
+      <rect x="0" y="0" width="260" height="68" rx="12" fill="url(#darkBox)"/>
+      <text x="18" y="28" fill="#7fd3dc" font-family="'SF Mono', Menlo, monospace" font-size="10.5" font-weight="600">RELEASE SNAPSHOT + DIFF</text>
+      <text x="18" y="50" fill="#ffffff" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="13" font-weight="600">不可变 tar.gz · SHA-256 · 回滚</text>
     </g>
   </g>
 
   <!-- Arrow 1 -> 2 -->
-  <line x1="252" y1="270" x2="312" y2="270" stroke="#0f5c66" stroke-width="1.8" marker-end="url(#arrTeal)"/>
-  <text x="282" y="261" text-anchor="middle" fill="#0f5c66" font-family="'SF Mono', Menlo, monospace" font-size="10">发布</text>
+  <line x1="264" y1="274" x2="320" y2="274" stroke="#0f5c66" stroke-width="1.8" marker-end="url(#arrTeal)"/>
+  <text x="292" y="264" text-anchor="middle" fill="#0f5c66" font-family="'SF Mono', Menlo, monospace" font-size="10">发布</text>
 
-  <!-- Arrow 2 -> 3 (SSE + Bundle Pull) -->
-  <path d="M 580 406 C 608 406, 608 232, 636 232" fill="none" stroke="#0f5c66" stroke-width="1.8" marker-end="url(#arrTeal)"/>
-  <text x="607" y="310" text-anchor="middle" fill="#0f5c66" font-family="'SF Mono', Menlo, monospace" font-size="10" transform="rotate(-90 607 310)">SSE 推送 · 拉取校验</text>
+  <!-- Arrow 2 -> 3 -->
+  <path d="M 584 420 C 610 420, 610 242, 636 242" fill="none" stroke="#0f5c66" stroke-width="1.8" marker-end="url(#arrTeal)"/>
+  <text x="610" y="330" text-anchor="middle" fill="#0f5c66" font-family="'SF Mono', Menlo, monospace" font-size="10" transform="rotate(-90 610 330)">SSE 推送 · 自动拉取</text>
 
-  <!-- Layer 3: Dual-Mode Sidecar -->
+  <!-- Layer 3: Supervisor + Sidecar -->
   <g transform="translate(640, 124)" filter="url(#sh)">
-    <rect x="0" y="0" width="196" height="316" rx="16" fill="#ffffff" stroke="#0f5c66" stroke-opacity="0.45" stroke-width="1.4"/>
-    <rect x="0" y="0" width="196" height="5" rx="2.5" fill="url(#tealBar)"/>
-    <text x="18" y="34" fill="#17191a" font-family="Georgia, 'PingFang SC', serif" font-size="16" font-weight="700">Sidecar Agent</text>
-    <text x="18" y="52" fill="#767d80" font-family="'SF Mono', Menlo, monospace" font-size="10.5">心跳上报 · 远程重启</text>
+    <rect x="0" y="0" width="204" height="332" rx="16" fill="#ffffff" stroke="#0f5c66" stroke-opacity="0.45" stroke-width="1.4"/>
+    <rect x="0" y="0" width="204" height="5" rx="2.5" fill="url(#tealBar)"/>
+    <text x="18" y="33" fill="#17191a" font-family="Georgia, 'PingFang SC', serif" font-size="15.5" font-weight="700">Supervisor &amp; Sidecar</text>
+    <text x="18" y="51" fill="#767d80" font-family="'SF Mono', Menlo, monospace" font-size="10">建库 · 检出 · 分配端口 · 托管</text>
 
-    <!-- L1/L2/L3 Badges inside Sidecar -->
-    <rect x="16" y="68" width="164" height="34" rx="8" fill="#e7f5ee" stroke="#b8dfc9"/>
-    <text x="26" y="89" fill="#177245" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5" font-weight="700">L1 · 信源零重启热同步</text>
+    <rect x="16" y="68" width="172" height="36" rx="8" fill="#e7f5ee" stroke="#b8dfc9"/>
+    <text x="26" y="90" fill="#177245" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5" font-weight="700">L1 · 信源零重启热同步</text>
 
-    <rect x="16" y="110" width="164" height="34" rx="8" fill="#fcf1df" stroke="#ebd1a6"/>
-    <text x="26" y="131" fill="#a8640b" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5" font-weight="700">L2 · 优雅排水轻量切换</text>
+    <rect x="16" y="112" width="172" height="36" rx="8" fill="#fcf1df" stroke="#ebd1a6"/>
+    <text x="26" y="134" fill="#a8640b" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5" font-weight="700">L2 · 优雅排水轻量切换</text>
 
-    <rect x="16" y="152" width="164" height="34" rx="8" fill="#faeae6" stroke="#eac5bc"/>
-    <text x="26" y="173" fill="#c84b31" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5" font-weight="700">L3 · 增量构建 + 迁移</text>
+    <rect x="16" y="156" width="172" height="36" rx="8" fill="#faeae6" stroke="#eac5bc"/>
+    <text x="26" y="178" fill="#c84b31" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5" font-weight="700">L3 · 增量构建 + 迁移</text>
 
-    <line x1="16" y1="201" x2="180" y2="201" stroke="#e2dacb" stroke-dasharray="3 3"/>
+    <line x1="16" y1="208" x2="188" y2="208" stroke="#e2dacb" stroke-dasharray="3 3"/>
 
-    <!-- Runtime Mode Switch -->
-    <rect x="16" y="214" width="164" height="40" rx="8" fill="#e6f2f3" stroke="#b9d6d9"/>
-    <text x="26" y="232" fill="#0f5c66" font-family="'SF Mono', Menlo, monospace" font-size="10.5" font-weight="600">RUNTIME_MODE=local</text>
-    <text x="26" y="246" fill="#2d6e77" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5">本机进程托管（无 Docker）</text>
+    <rect x="16" y="222" width="172" height="44" rx="8" fill="#e6f2f3" stroke="#b9d6d9"/>
+    <text x="26" y="241" fill="#0f5c66" font-family="'SF Mono', Menlo, monospace" font-size="10.5" font-weight="600">RUNTIME_MODE=local</text>
+    <text x="26" y="256" fill="#2d6e77" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5">本机无 Docker 一键托管</text>
 
-    <rect x="16" y="262" width="164" height="40" rx="8" fill="#f6f3ed" stroke="#dcd4c5"/>
-    <text x="26" y="280" fill="#17191a" font-family="'SF Mono', Menlo, monospace" font-size="10.5" font-weight="600">RUNTIME_MODE=docker</text>
-    <text x="26" y="294" fill="#6b7275" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5">Compose · SSH · Caddy</text>
+    <rect x="16" y="274" width="172" height="44" rx="8" fill="#f6f3ed" stroke="#dcd4c5"/>
+    <text x="26" y="293" fill="#17191a" font-family="'SF Mono', Menlo, monospace" font-size="10.5" font-weight="600">RUNTIME_MODE=docker</text>
+    <text x="26" y="308" fill="#6b7275" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5">Compose · SSH · Caddy</text>
   </g>
 
-  <!-- Arrows 3 -> 4 (Three semantic levels) -->
-  <path d="M 836 208 C 862 208, 862 170, 884 170" fill="none" stroke="#177245" stroke-width="1.8" marker-end="url(#arrEmerald)"/>
-  <line x1="836" y1="274" x2="884" y2="274" stroke="#a8640b" stroke-width="1.8" marker-end="url(#arrAmber)"/>
-  <path d="M 836 336 C 862 336, 862 382, 884 382" fill="none" stroke="#c84b31" stroke-width="1.8" marker-end="url(#arrVerm)"/>
+  <!-- Arrows 3 -> 4 -->
+  <path d="M 844 210 C 866 210, 866 174, 884 174" fill="none" stroke="#177245" stroke-width="1.8" marker-end="url(#arrEmerald)"/>
+  <line x1="844" y1="290" x2="884" y2="290" stroke="#a8640b" stroke-width="1.8" marker-end="url(#arrAmber)"/>
+  <path d="M 844 358 C 866 358, 866 404, 884 404" fill="none" stroke="#c84b31" stroke-width="1.8" marker-end="url(#arrVerm)"/>
 
-  <!-- Layer 4: Isolated Scene Instances -->
+  <!-- Layer 4: 3 Live Isolated Scenes -->
   <g transform="translate(888, 124)">
     <!-- Scene AI -->
     <g filter="url(#sh)">
-      <rect x="0" y="0" width="264" height="94" rx="14" fill="#ffffff" stroke="#b8dfc9" stroke-width="1.4"/>
-      <rect x="0" y="0" width="5" height="94" rx="2.5" fill="#177245"/>
-      <text x="20" y="29" fill="#17191a" font-family="Georgia, 'PingFang SC', serif" font-size="16" font-weight="700">MyHOT（AI 场景）</text>
-      <rect x="190" y="13" width="58" height="20" rx="10" fill="#e7f5ee"/>
-      <text x="219" y="27" text-anchor="middle" fill="#177245" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5" font-weight="600">运行中</text>
-      <text x="20" y="53" fill="#4a5054" font-family="'SF Mono', Menlo, monospace" font-size="11">API :3001 · Worker · v2</text>
-      <text x="20" y="75" fill="#767d80" font-family="'SF Mono', Menlo, monospace" font-size="10.5">DB: aihot_ai · 18 信源</text>
+      <rect x="0" y="0" width="264" height="100" rx="14" fill="#ffffff" stroke="#b8dfc9" stroke-width="1.4"/>
+      <rect x="0" y="0" width="5" height="100" rx="2.5" fill="#177245"/>
+      <text x="20" y="30" fill="#17191a" font-family="Georgia, 'PingFang SC', serif" font-size="15.5" font-weight="700">AI行业动态（ai）</text>
+      <rect x="190" y="14" width="58" height="20" rx="10" fill="#e7f5ee"/>
+      <text x="219" y="28" text-anchor="middle" fill="#177245" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5" font-weight="600">运行中</text>
+      <text x="20" y="55" fill="#4a5054" font-family="'SF Mono', Menlo, monospace" font-size="11">:3001 · Worker ON · v3</text>
+      <text x="20" y="78" fill="#767d80" font-family="'SF Mono', Menlo, monospace" font-size="10.5">aihot_ai · 18 信源 · 161 篇</text>
     </g>
 
     <!-- Scene NBA -->
-    <g transform="translate(0, 110)" filter="url(#sh)">
-      <rect x="0" y="0" width="264" height="94" rx="14" fill="#ffffff" stroke="#b9d6d9" stroke-width="1.4"/>
-      <rect x="0" y="0" width="5" height="94" rx="2.5" fill="#0f5c66"/>
-      <text x="20" y="29" fill="#17191a" font-family="Georgia, 'PingFang SC', serif" font-size="16" font-weight="700">场边（NBA 场景）</text>
-      <rect x="190" y="13" width="58" height="20" rx="10" fill="#e7f5ee"/>
-      <text x="219" y="27" text-anchor="middle" fill="#177245" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5" font-weight="600">运行中</text>
-      <text x="20" y="53" fill="#4a5054" font-family="'SF Mono', Menlo, monospace" font-size="11">API :3002 · 可选 Worker · v1</text>
-      <text x="20" y="75" fill="#767d80" font-family="'SF Mono', Menlo, monospace" font-size="10.5">DB: aihot_nba · 11 信源</text>
+    <g transform="translate(0, 116)" filter="url(#sh)">
+      <rect x="0" y="0" width="264" height="100" rx="14" fill="#ffffff" stroke="#b9d6d9" stroke-width="1.4"/>
+      <rect x="0" y="0" width="5" height="100" rx="2.5" fill="#0f5c66"/>
+      <text x="20" y="30" fill="#17191a" font-family="Georgia, 'PingFang SC', serif" font-size="15.5" font-weight="700">场边（nba）</text>
+      <rect x="190" y="14" width="58" height="20" rx="10" fill="#e7f5ee"/>
+      <text x="219" y="28" text-anchor="middle" fill="#177245" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5" font-weight="600">运行中</text>
+      <text x="20" y="55" fill="#4a5054" font-family="'SF Mono', Menlo, monospace" font-size="11">:3002 · Worker ON · v1</text>
+      <text x="20" y="78" fill="#767d80" font-family="'SF Mono', Menlo, monospace" font-size="10.5">aihot_nba · 11 信源 · 77 篇</text>
     </g>
 
-    <!-- More Scenes -->
-    <g transform="translate(0, 220)">
-      <rect x="0" y="0" width="264" height="96" rx="14" fill="#fcfbf8" stroke="#c8bfaf" stroke-width="1.4" stroke-dasharray="6 4"/>
-      <text x="20" y="34" fill="#4a5054" font-family="Georgia, 'PingFang SC', serif" font-size="15.5" font-weight="700">更多行业场景…</text>
-      <text x="20" y="58" fill="#767d80" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12">法律合规 · 金融投研 · 科技硬件</text>
-      <text x="20" y="79" fill="#0f5c66" font-family="'SF Mono', Menlo, monospace" font-size="10.5">+ 分钟级复制扩展，故障完全隔离</text>
+    <!-- Scene Chips -->
+    <g transform="translate(0, 232)" filter="url(#sh)">
+      <rect x="0" y="0" width="264" height="100" rx="14" fill="#ffffff" stroke="#eac5bc" stroke-width="1.4"/>
+      <rect x="0" y="0" width="5" height="100" rx="2.5" fill="#c84b31"/>
+      <text x="20" y="30" fill="#17191a" font-family="Georgia, 'PingFang SC', serif" font-size="15.5" font-weight="700">芯闻前沿（chips）</text>
+      <rect x="190" y="14" width="58" height="20" rx="10" fill="#e7f5ee"/>
+      <text x="219" y="28" text-anchor="middle" fill="#177245" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5" font-weight="600">运行中</text>
+      <text x="20" y="55" fill="#4a5054" font-family="'SF Mono', Menlo, monospace" font-size="11">:3003 · 蓝图直启 · v2</text>
+      <text x="20" y="78" fill="#767d80" font-family="'SF Mono', Menlo, monospace" font-size="10.5">aihot_chips · 4 信源 · 95 篇</text>
     </g>
   </g>
 
   <!-- Bottom Shared Foundation Bar -->
-  <g transform="translate(48, 468)" filter="url(#sh)">
+  <g transform="translate(48, 486)" filter="url(#sh)">
     <rect x="0" y="0" width="1104" height="58" rx="14" fill="url(#darkBox)"/>
     <rect x="20" y="15" width="96" height="28" rx="7" fill="#0f5c66"/>
     <text x="68" y="34" text-anchor="middle" fill="#ffffff" font-family="'SF Mono', Menlo, monospace" font-size="11.5" font-weight="600">共享底座</text>
@@ -193,7 +193,6 @@
     <text x="870" y="34" fill="#7fd3dc" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="13">Caddy 动态网关 / 本地直连</text>
   </g>
 
-  <!-- Subtle Dashed Links from Instances to Foundation -->
-  <line x1="1020" y1="440" x2="1020" y2="468" stroke="#0f5c66" stroke-width="1.4" stroke-dasharray="3 3" opacity="0.6"/>
-  <line x1="738" y1="440" x2="738" y2="468" stroke="#0f5c66" stroke-width="1.4" stroke-dasharray="3 3" opacity="0.6"/>
+  <line x1="1020" y1="456" x2="1020" y2="486" stroke="#0f5c66" stroke-width="1.4" stroke-dasharray="3 3" opacity="0.6"/>
+  <line x1="742" y1="456" x2="742" y2="486" stroke="#0f5c66" stroke-width="1.4" stroke-dasharray="3 3" opacity="0.6"/>
 </svg>

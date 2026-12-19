@@ -22,6 +22,19 @@ export interface DiffResult {
   domainChanged: boolean;
 }
 
+export interface BlueprintMeta {
+  id: string;
+  name: string;
+  defaultSceneId: string;
+  subject: string;
+  tagline: string;
+  description: string;
+  categories: string[];
+  sourceCount: number;
+  promptCount: number;
+  accent: "teal" | "emerald" | "amber" | "vermilion";
+}
+
 export interface ModuleMeta {
   name: string;
   packageName: string;
@@ -93,6 +106,10 @@ export interface SceneSummary {
   subject: string;
   domain: string;
   engineVersion: string;
+  hostId?: string;
+  apiPort?: number;
+  workerEnabled?: boolean;
+  managedState?: "running" | "starting" | "stopped";
   activeReleaseId: string | null;
   latestVersion: number;
   sidecarTokenHint: string;
@@ -178,12 +195,95 @@ export interface HostConfig {
   label: string;
   kind: "local" | "ssh";
   runtimeMode?: "docker" | "local";
+  engineRepoPath?: string;
+  engineRef?: string;
+  pgAdminUrl?: string;
+  pgContainer?: string;
+  portRangeStart?: number;
   sshHost?: string;
   sshUser?: string;
   sshPort?: number;
   scenesRoot: string;
   caddyContainer?: string;
   createdAt: string;
+}
+
+export interface SourceHealthResult {
+  id: string;
+  name: string;
+  kind: string;
+  status: "healthy" | "degraded" | "failed" | "skipped";
+  url: string | null;
+  httpStatus: number | null;
+  latencyMs: number | null;
+  itemCount: number | null;
+  sampleTitles: string[];
+  message: string;
+}
+
+export interface SourceHealthReport {
+  checkedAt: string;
+  total: number;
+  healthy: number;
+  degraded: number;
+  failed: number;
+  skipped: number;
+  results: SourceHealthResult[];
+}
+
+export interface PromptTestResult {
+  mode: "llm" | "preview";
+  promptName: string;
+  expandedPrompt: string;
+  missingIncludes: string[];
+  cycles: string[];
+  estimatedTokens: number;
+  latencyMs: number;
+  output: string;
+  simulatedScore?: number;
+  threshold?: number;
+  wouldSelect?: boolean;
+  model?: string;
+}
+
+export interface SceneCockpitMetrics {
+  sceneId: string;
+  available: boolean;
+  error?: string;
+  articlesTotal: number;
+  articles24h: number;
+  selectedTotal: number;
+  selected24h: number;
+  storiesTotal: number;
+  enabledSources: number;
+  failingSources: number;
+  latestDailyKey: string | null;
+  latestDailyAt: string | null;
+  llmCalls24h: number;
+  llmCost24h: number;
+  llmCurrency: string;
+}
+
+export interface CockpitTotals {
+  sceneCount: number;
+  onlineScenes: number;
+  articlesTotal: number;
+  articles24h: number;
+  selectedTotal: number;
+  selected24h: number;
+  selectRate24h: number;
+  storiesTotal: number;
+  enabledSources: number;
+  failingSources: number;
+  llmCalls24h: number;
+  llmCost24h: number;
+  llmCurrency: string;
+}
+
+export interface CockpitReport {
+  generatedAt: string;
+  totals: CockpitTotals;
+  scenes: SceneCockpitMetrics[];
 }
 
 export interface SceneLogsResponse {
@@ -286,7 +386,9 @@ async function reqJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const studioApi = {
+  getCockpit: () => reqJson<CockpitReport>("/api/studio/v1/cockpit"),
   listModules: () => reqJson<{ modules: ModuleMeta[] }>("/api/studio/v1/modules"),
+  listBlueprints: () => reqJson<{ blueprints: BlueprintMeta[] }>("/api/studio/v1/blueprints"),
   listScenes: () => reqJson<{ scenes: SceneSummary[] }>("/api/studio/v1/scenes"),
   getScene: (id: string) => reqJson<SceneDetailResponse>(`/api/studio/v1/scenes/${encodeURIComponent(id)}`),
   createScene: (payload: Record<string, unknown>) =>
@@ -339,6 +441,31 @@ export const studioApi = {
   listHosts: () => reqJson<{ hosts: HostConfig[] }>("/api/studio/v1/hosts"),
   saveHost: (payload: Partial<HostConfig>) =>
     reqJson<{ host: HostConfig }>("/api/studio/v1/hosts", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  startScene: (id: string, payload: { apiPort?: number; workerEnabled?: boolean; hostId?: string } = {}) =>
+    reqJson<{ ok: boolean; apiPort: number; workerEnabled: boolean; sceneDir: string; autoPublished: boolean }>(
+      `/api/studio/v1/scenes/${encodeURIComponent(id)}/start`,
+      { method: "POST", body: JSON.stringify(payload) },
+    ),
+  stopScene: (id: string) =>
+    reqJson<{ ok: boolean }>(`/api/studio/v1/scenes/${encodeURIComponent(id)}/stop`, { method: "POST" }),
+  setSceneWorker: (id: string, enabled: boolean) =>
+    reqJson<{ ok: boolean; workerEnabled: boolean; restarted: boolean }>(
+      `/api/studio/v1/scenes/${encodeURIComponent(id)}/worker`,
+      { method: "POST", body: JSON.stringify({ enabled }) },
+    ),
+  checkSources: (id: string, sourceIds?: string[]) =>
+    reqJson<{ report: SourceHealthReport }>(`/api/studio/v1/scenes/${encodeURIComponent(id)}/sources/check`, {
+      method: "POST",
+      body: JSON.stringify(sourceIds ? { sourceIds } : {}),
+    }),
+  testPrompt: (
+    id: string,
+    payload: { promptName: string; promptContent?: string; sampleTitle: string; sampleBody: string; sampleTier?: string },
+  ) =>
+    reqJson<{ result: PromptTestResult }>(`/api/studio/v1/scenes/${encodeURIComponent(id)}/prompts/test`, {
       method: "POST",
       body: JSON.stringify(payload),
     }),

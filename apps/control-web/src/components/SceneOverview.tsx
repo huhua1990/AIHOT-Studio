@@ -1,12 +1,16 @@
-import type { ModuleMeta, SceneSummary } from "../api.ts";
+import { useEffect, useState } from "react";
+import { studioApi, type BlueprintMeta, type ModuleMeta, type SceneSummary } from "../api.ts";
 import { IconArrowRight, IconSpark, InfoTip } from "./ui.tsx";
+import type { CreateSceneMode } from "./NewSceneModal.tsx";
 
 export interface SceneOverviewProps {
   scenes: SceneSummary[];
   modules: ModuleMeta[];
   loading: boolean;
   onOpenScene: (id: string, tab?: string) => void;
-  onOpenNewModal: (mode?: "extract" | "template", ref?: string) => void;
+  onOpenNewModal: (mode?: CreateSceneMode, ref?: string, blueprintId?: string) => void;
+  onRefresh: () => Promise<void>;
+  onNotify: (msg: string, isError?: boolean) => void;
 }
 
 function getSceneStatus(scene: SceneSummary): { label: string; badgeClass: string; cardClass: string } {
@@ -16,19 +20,66 @@ function getSceneStatus(scene: SceneSummary): { label: string; badgeClass: strin
   if (scene.heartbeat?.phase === "failed") {
     return { label: "异常", badgeClass: "badge-L3", cardClass: "status-error" };
   }
+  if (scene.heartbeat?.phase === "stopped") {
+    return { label: "已停止", badgeClass: "badge-neutral", cardClass: "status-draft" };
+  }
+  if (scene.heartbeat?.phase) {
+    return { label: "启动中", badgeClass: "badge-L2", cardClass: "" };
+  }
   if (scene.activeVersion) {
     return { label: "待连接", badgeClass: "badge-teal", cardClass: "" };
   }
   return { label: "草稿", badgeClass: "badge-neutral", cardClass: "status-draft" };
 }
 
-export function SceneOverview({ scenes, modules, loading, onOpenScene, onOpenNewModal }: SceneOverviewProps) {
+export function SceneOverview({
+  scenes,
+  modules,
+  loading,
+  onOpenScene,
+  onOpenNewModal,
+  onRefresh,
+  onNotify,
+}: SceneOverviewProps) {
+  const [startingId, setStartingId] = useState<string | null>(null);
+  const [blueprints, setBlueprints] = useState<BlueprintMeta[]>([]);
   const moduleMap = new Map(modules.map((m) => [m.name, m]));
+
+  useEffect(() => {
+    let active = true;
+    studioApi
+      .listBlueprints()
+      .then((res) => {
+        if (active) setBlueprints(res.blueprints);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleQuickStart(scene: SceneSummary) {
+    setStartingId(scene.id);
+    try {
+      const res = await studioApi.startScene(scene.id);
+      onNotify(
+        res.autoPublished
+          ? `已自动发布并启动「${scene.displayName}」（:${res.apiPort}）`
+          : `正在启动「${scene.displayName}」（:${res.apiPort}）`,
+      );
+      await onRefresh();
+      window.setTimeout(() => void onRefresh(), 3000);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setStartingId(null);
+    }
+  }
   return (
     <div className="page-wrap">
       <header className="page-head">
         <div className="page-head-title">
-          <h1>场景</h1>
+          <h1>场景工坊</h1>
           <InfoTip
             title="多场景统一编排"
             content={
@@ -149,6 +200,30 @@ export function SceneOverview({ scenes, modules, loading, onOpenScene, onOpenNew
                     )}
                   </span>
                   <div className="chip-row">
+                    {scene.heartbeat?.phase === "applied" && scene.heartbeat.siteUrl ? (
+                      <a
+                        href={scene.heartbeat.siteUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="btn btn-sm"
+                        style={{ textDecoration: "none" }}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        打开站点
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={startingId === scene.id}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleQuickStart(scene);
+                        }}
+                      >
+                        {startingId === scene.id ? "启动中…" : "启动"}
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="btn btn-sm"
@@ -176,6 +251,37 @@ export function SceneOverview({ scenes, modules, loading, onOpenScene, onOpenNew
             );
           })}
         </div>
+      )}
+
+      {blueprints.length > 0 && (
+        <section
+          className="optional-box"
+          style={{ marginTop: 26, borderStyle: "solid", borderColor: "var(--border)", background: "var(--surface-warm)" }}
+        >
+          <div className="optional-box-head" style={{ alignItems: "center" }}>
+            <div className="title-with-tip">
+              <h3 style={{ fontSize: 15.5 }}>行业蓝图快捷创建</h3>
+              <InfoTip content="选择预置蓝图即可 30 秒生成带栏目、起始信源与针对性提示词的新场景；也可直接导入他人导出的 JSON 分享包。" />
+            </div>
+            <button type="button" className="btn btn-sm" onClick={() => onOpenNewModal("import")}>
+              导入分享包
+            </button>
+          </div>
+          <div className="chip-row" style={{ gap: 8 }}>
+            {blueprints.map((bp) => (
+              <button
+                key={bp.id}
+                type="button"
+                className="btn btn-sm"
+                title={bp.description}
+                onClick={() => onOpenNewModal("blueprint", undefined, bp.id)}
+              >
+                <IconSpark size={12} />
+                {bp.name} · {bp.subject}
+              </button>
+            ))}
+          </div>
+        </section>
       )}
     </div>
   );
