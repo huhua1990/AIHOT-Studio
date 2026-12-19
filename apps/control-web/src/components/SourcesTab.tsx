@@ -1,10 +1,12 @@
 import { useMemo, useState } from "react";
-import type { SerializedSceneBundle, SourceDef } from "../api.ts";
+import { studioApi, type SerializedSceneBundle, type SourceDef, type SourceHealthReport } from "../api.ts";
 import { IconPlus, InfoTip, OptionalSection } from "./ui.tsx";
 
 export interface SourcesTabProps {
+  sceneId: string;
   bundle: SerializedSceneBundle;
   onChange: (next: SerializedSceneBundle) => void;
+  onNotify: (msg: string, isError?: boolean) => void;
 }
 
 const EMPTY_SOURCE: SourceDef = {
@@ -44,21 +46,58 @@ const TIER_LABELS: Record<string, string> = {
   EXCLUDE_MP: "不进精选",
 };
 
-export function SourcesTab({ bundle, onChange }: SourcesTabProps) {
+const HEALTH_BADGES: Record<string, { label: string; className: string }> = {
+  healthy: { label: "健康", className: "badge-L1" },
+  degraded: { label: "异常空源", className: "badge-L2" },
+  failed: { label: "失败", className: "badge-L3" },
+  skipped: { label: "已跳过", className: "badge-neutral" },
+};
+
+export function SourcesTab({ sceneId, bundle, onChange, onNotify }: SourcesTabProps) {
   const [query, setQuery] = useState("");
+  const [onlyIssues, setOnlyIssues] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [healthReport, setHealthReport] = useState<SourceHealthReport | null>(null);
   const [editing, setEditing] = useState<SourceDef | null>(null);
   const [configText, setConfigText] = useState("{}");
   const [isNew, setIsNew] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
   const sources = bundle.sources.sources ?? [];
+
+  const healthMap = useMemo(() => {
+    const map = new Map<string, SourceHealthReport["results"][number]>();
+    for (const r of healthReport?.results ?? []) map.set(r.id, r);
+    return map;
+  }, [healthReport]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return sources;
-    return sources.filter(
-      (s) => s.id.toLowerCase().includes(q) || s.name.toLowerCase().includes(q) || s.kind.toLowerCase().includes(q),
-    );
-  }, [sources, query]);
+    return sources.filter((s) => {
+      if (onlyIssues) {
+        const h = healthMap.get(s.id);
+        if (!h || (h.status !== "failed" && h.status !== "degraded")) return false;
+      }
+      if (!q) return true;
+      return s.id.toLowerCase().includes(q) || s.name.toLowerCase().includes(q) || s.kind.toLowerCase().includes(q);
+    });
+  }, [sources, query, onlyIssues, healthMap]);
+
+  async function runHealthCheck() {
+    setChecking(true);
+    try {
+      const res = await studioApi.checkSources(sceneId);
+      setHealthReport(res.report);
+      onNotify(
+        `体检完成：健康 ${res.report.healthy} · 警告 ${res.report.degraded} · 失败 ${res.report.failed} · 跳过 ${res.report.skipped}`,
+        res.report.failed > 0,
+      );
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : String(e), true);
+    } finally {
+      setChecking(false);
+    }
+  }
 
   function openAdd() {
     setIsNew(true);
@@ -113,24 +152,60 @@ export function SourcesTab({ bundle, onChange }: SourcesTabProps) {
             <h3>信源列表（{sources.length}）</h3>
             <InfoTip
               title="L1 秒级热同步"
-              content="仅修改信源后发布将走 L1 热生效：通过 Sidecar 差异同步到数据库（新增、更新或暂停，不物理删除历史记录），无需重启与构建。"
+              content="仅修改信源后发布将走 L1 热生效：通过 Sidecar 差异同步到数据库（新增、更新或暂停，不物理删除历史记录），无需重启与构建。点击「健康体检」可并发检测草稿中所有信源的连通性与条目数（请先保存草稿以检测最新改动）。"
             />
             <span className="badge badge-L1">热同步 L1</span>
           </div>
           <div className="chip-row">
             <input
               className="input"
-              style={{ width: 210 }}
+              style={{ width: 190 }}
               placeholder="搜索标识 / 名称 / 类型…"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={checking || sources.length === 0}
+              onClick={() => void runHealthCheck()}
+            >
+              {checking ? "体检中…" : "健康体检"}
+            </button>
             <button type="button" className="btn btn-primary btn-sm" onClick={openAdd}>
               <IconPlus size={13} />
               新增信源
             </button>
           </div>
         </div>
+
+        {healthReport && (
+          <div
+            className="row-between"
+            style={{
+              marginBottom: 14,
+              padding: "9px 12px",
+              borderRadius: "var(--radius-sm)",
+              background: "var(--surface-warm)",
+              border: "1px solid var(--border)",
+            }}
+          >
+            <div className="chip-row">
+              <span className="badge badge-L1">健康 {healthReport.healthy}</span>
+              <span className="badge badge-L2">空源/警告 {healthReport.degraded}</span>
+              <span className="badge badge-L3">失败 {healthReport.failed}</span>
+              <span className="badge badge-neutral">跳过 {healthReport.skipped}</span>
+            </div>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={onlyIssues}
+                onChange={(e) => setOnlyIssues(e.target.checked)}
+              />
+              仅看异常
+            </label>
+          </div>
+        )}
 
         <div className="table-wrap">
           <table className="studio-table">
@@ -141,42 +216,69 @@ export function SourcesTab({ bundle, onChange }: SourcesTabProps) {
                 <th>分级</th>
                 <th>参与模式</th>
                 <th>周期</th>
-                <th>全文</th>
+                <th>健康状态</th>
                 <th>操作</th>
               </tr>
             </thead>
             <tbody>
-              {filtered.map((s) => (
-                <tr key={s.id}>
-                  <td>
-                    <div style={{ fontWeight: 600 }}>{s.name}</div>
-                    <div className="mono" style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
-                      {s.id}
-                    </div>
-                  </td>
-                  <td>{KIND_LABELS[s.kind] ?? s.kind}</td>
-                  <td>
-                    <span className={`badge ${s.tier === "T1" ? "badge-L1" : s.tier === "T1_5" ? "badge-L2" : "badge-neutral"}`}>
-                      {s.tier === "T1_5" ? "T1.5" : s.tier === "EXCLUDE_MP" ? "不进精选" : s.tier}
-                    </span>
-                  </td>
-                  <td style={{ fontSize: 12.5 }}>{MODE_LABELS[s.participation_mode] ?? s.participation_mode}</td>
-                  <td className="mono" style={{ fontSize: 12 }}>
-                    {s.interval_minutes ?? 60} 分钟
-                  </td>
-                  <td style={{ fontSize: 12.5 }}>{s.site_fulltext ? "全文" : "摘要"}</td>
-                  <td>
-                    <div className="chip-row">
-                      <button type="button" className="btn btn-sm" onClick={() => openEdit(s)}>
-                        编辑
-                      </button>
-                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => removeSource(s.id)}>
-                        移除
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
+              {filtered.map((s) => {
+                const h = healthMap.get(s.id);
+                const hb = h ? HEALTH_BADGES[h.status] : null;
+                return (
+                  <tr key={s.id}>
+                    <td>
+                      <div style={{ fontWeight: 600 }}>{s.name}</div>
+                      <div className="mono" style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
+                        {s.id}
+                      </div>
+                    </td>
+                    <td>{KIND_LABELS[s.kind] ?? s.kind}</td>
+                    <td>
+                      <span className={`badge ${s.tier === "T1" ? "badge-L1" : s.tier === "T1_5" ? "badge-L2" : "badge-neutral"}`}>
+                        {s.tier === "T1_5" ? "T1.5" : s.tier === "EXCLUDE_MP" ? "不进精选" : s.tier}
+                      </span>
+                    </td>
+                    <td style={{ fontSize: 12.5 }}>{MODE_LABELS[s.participation_mode] ?? s.participation_mode}</td>
+                    <td className="mono" style={{ fontSize: 12 }}>
+                      {s.interval_minutes ?? 60} 分钟
+                    </td>
+                    <td style={{ fontSize: 12 }}>
+                      {h && hb ? (
+                        <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                          <div className="chip-row" style={{ gap: 5 }}>
+                            <span className={`badge ${hb.className}`} style={{ fontSize: 10.5, padding: "1px 7px" }}>
+                              {hb.label}
+                            </span>
+                            {h.latencyMs !== null && (
+                              <span className="mono" style={{ fontSize: 11, color: "var(--ink-muted)" }}>
+                                {h.latencyMs}ms
+                              </span>
+                            )}
+                          </div>
+                          <span
+                            style={{ fontSize: 11, color: "var(--ink-muted)", maxWidth: 210, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                            title={h.sampleTitles.length > 0 ? `最新：${h.sampleTitles.join(" | ")}` : h.message}
+                          >
+                            {h.message}
+                          </span>
+                        </div>
+                      ) : (
+                        <span style={{ color: "var(--ink-muted)" }}>未体检</span>
+                      )}
+                    </td>
+                    <td>
+                      <div className="chip-row">
+                        <button type="button" className="btn btn-sm" onClick={() => openEdit(s)}>
+                          编辑
+                        </button>
+                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => removeSource(s.id)}>
+                          移除
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
               {filtered.length === 0 && (
                 <tr>
                   <td colSpan={7} style={{ textAlign: "center", color: "var(--ink-muted)", padding: 28 }}>

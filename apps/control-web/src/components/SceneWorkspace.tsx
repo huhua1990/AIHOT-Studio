@@ -371,8 +371,12 @@ export function SceneWorkspace({ sceneId, initialTab, modules, onBack, onNotify 
 
       <main className="ws-main-wrap" key={tab}>
         {tab === "site" && <SiteBrandTab bundle={bundle} onChange={handleBundleChange} />}
-        {tab === "sources" && <SourcesTab bundle={bundle} onChange={handleBundleChange} />}
-        {tab === "prompts" && <PromptsTab bundle={bundle} onChange={handleBundleChange} />}
+        {tab === "sources" && (
+          <SourcesTab sceneId={sceneId} bundle={bundle} onChange={handleBundleChange} onNotify={onNotify} />
+        )}
+        {tab === "prompts" && (
+          <PromptsTab sceneId={sceneId} bundle={bundle} onChange={handleBundleChange} onNotify={onNotify} />
+        )}
         {tab === "editorial" && (
           <EditorialTab sceneId={sceneId} bundle={bundle} onChange={handleBundleChange} onNotify={onNotify} />
         )}

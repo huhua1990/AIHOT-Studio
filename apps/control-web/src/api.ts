@@ -208,6 +208,44 @@ export interface HostConfig {
   createdAt: string;
 }
 
+export interface SourceHealthResult {
+  id: string;
+  name: string;
+  kind: string;
+  status: "healthy" | "degraded" | "failed" | "skipped";
+  url: string | null;
+  httpStatus: number | null;
+  latencyMs: number | null;
+  itemCount: number | null;
+  sampleTitles: string[];
+  message: string;
+}
+
+export interface SourceHealthReport {
+  checkedAt: string;
+  total: number;
+  healthy: number;
+  degraded: number;
+  failed: number;
+  skipped: number;
+  results: SourceHealthResult[];
+}
+
+export interface PromptTestResult {
+  mode: "llm" | "preview";
+  promptName: string;
+  expandedPrompt: string;
+  missingIncludes: string[];
+  cycles: string[];
+  estimatedTokens: number;
+  latencyMs: number;
+  output: string;
+  simulatedScore?: number;
+  threshold?: number;
+  wouldSelect?: boolean;
+  model?: string;
+}
+
 export interface SceneLogsResponse {
   mode: string;
   role: "api" | "worker";
@@ -377,6 +415,19 @@ export const studioApi = {
       `/api/studio/v1/scenes/${encodeURIComponent(id)}/worker`,
       { method: "POST", body: JSON.stringify({ enabled }) },
     ),
+  checkSources: (id: string, sourceIds?: string[]) =>
+    reqJson<{ report: SourceHealthReport }>(`/api/studio/v1/scenes/${encodeURIComponent(id)}/sources/check`, {
+      method: "POST",
+      body: JSON.stringify(sourceIds ? { sourceIds } : {}),
+    }),
+  testPrompt: (
+    id: string,
+    payload: { promptName: string; promptContent?: string; sampleTitle: string; sampleBody: string; sampleTier?: string },
+  ) =>
+    reqJson<{ result: PromptTestResult }>(`/api/studio/v1/scenes/${encodeURIComponent(id)}/prompts/test`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   restartScene: (id: string) =>
     reqJson<{ ok: boolean }>(`/api/studio/v1/scenes/${encodeURIComponent(id)}/restart`, { method: "POST" }),
   getSceneLogs: (id: string, role: "api" | "worker" = "api", lines = 120) =>

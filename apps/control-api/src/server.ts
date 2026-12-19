@@ -35,7 +35,9 @@ import {
 import { validateBundle, type ValidationReport } from "@aihot-studio/validator";
 import { createBundleFromBlueprint, listBlueprints } from "./blueprints.ts";
 import { encryptSecret, generateSidecarToken, loadOrCreateMasterKey, maskSecret, verifyToken } from "./crypto.ts";
+import { runPromptTest } from "./prompt-playground.ts";
 import { allocateScenePort, LocalRuntimeSupervisor } from "./runtime-supervisor.ts";
+import { checkSourcesHealth } from "./source-health.ts";
 import { SidecarEventBus } from "./sse.ts";
 import { FileStudioStore } from "./store/file-store.ts";
 import {
@@ -962,6 +964,62 @@ export async function createControlServer(options: ControlServerOptions): Promis
     }
 
     return { ok: true, workerEnabled: enabled, restarted };
+  });
+
+  app.post("/api/studio/v1/scenes/:id/sources/check", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = (req.body ?? {}) as { sourceIds?: string[] };
+    const draft = await store.getDraft(id);
+    if (!draft) return reply.code(404).send({ error: "Scene not found" });
+
+    let sources = draft.bundle.sources?.sources ?? [];
+    if (Array.isArray(body.sourceIds) && body.sourceIds.length > 0) {
+      const idSet = new Set(body.sourceIds);
+      sources = sources.filter((s) => idSet.has(s.id));
+    }
+
+    const report = await checkSourcesHealth(sources);
+    return { report };
+  });
+
+  app.post("/api/studio/v1/scenes/:id/prompts/test", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = (req.body ?? {}) as {
+      promptName?: string;
+      promptContent?: string;
+      sampleTitle?: string;
+      sampleBody?: string;
+      sampleTier?: string;
+    };
+    const promptName = body.promptName?.trim();
+    const sampleTitle = body.sampleTitle?.trim();
+    if (!promptName) return reply.code(400).send({ error: "promptName is required" });
+    if (!sampleTitle) return reply.code(400).send({ error: "sampleTitle is required" });
+
+    const draft = await store.getDraft(id);
+    if (!draft) return reply.code(404).send({ error: "Scene not found" });
+
+    const apiKey = process.env.LLM_API_KEY?.trim();
+    const baseUrl = process.env.LLM_BASE_URL?.trim();
+    const model = process.env.LLM_MODEL?.trim();
+
+    try {
+      const result = await runPromptTest({
+        promptName,
+        prompts: draft.bundle.prompts ?? {},
+        overrideContent: body.promptContent,
+        siteName: draft.bundle.site.SITE.name,
+        subject: draft.bundle.site.SITE.subject,
+        thresholds: draft.bundle.selection?.thresholds ?? { T1: 60, T1_5: 65, T2: 75 },
+        sampleTitle,
+        sampleBody: body.sampleBody ?? "",
+        sampleTier: body.sampleTier,
+        llm: apiKey && baseUrl && model ? { apiKey, baseUrl, model } : null,
+      });
+      return { result };
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
   });
 
   app.post("/api/studio/v1/scenes/:id/restart", async (req, reply) => {
