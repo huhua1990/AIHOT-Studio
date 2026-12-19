@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { studioApi, type ModuleMeta, type SceneSummary } from "./api.ts";
 import { AuditHostsView } from "./components/AuditHostsView.tsx";
 import { ModuleCatalog } from "./components/ModuleCatalog.tsx";
-import { NewSceneModal } from "./components/NewSceneModal.tsx";
+import { NewSceneModal, type CreateSceneMode } from "./components/NewSceneModal.tsx";
 import { SceneOverview } from "./components/SceneOverview.tsx";
 import { SceneWorkspace } from "./components/SceneWorkspace.tsx";
 import { IconPlus } from "./components/ui.tsx";
@@ -14,7 +14,12 @@ export function App() {
   const [loading, setLoading] = useState(true);
   const [activeSceneId, setActiveSceneId] = useState<string | null>(null);
   const [initialTab, setInitialTab] = useState<string | undefined>(undefined);
-  const [newModal, setNewModal] = useState<{ open: boolean; mode?: "extract" | "template"; ref?: string }>({
+  const [newModal, setNewModal] = useState<{
+    open: boolean;
+    mode?: CreateSceneMode;
+    ref?: string;
+    blueprintId?: string;
+  }>({
     open: false,
   });
   const [toast, setToast] = useState<{ msg: string; isError: boolean } | null>(null);
@@ -93,7 +98,7 @@ export function App() {
         <button
           type="button"
           className="btn btn-primary btn-sm"
-          onClick={() => setNewModal({ open: true, mode: "extract", ref: "dev" })}
+          onClick={() => setNewModal({ open: true, mode: "blueprint" })}
         >
           <IconPlus size={13} />
           新建场景
@@ -106,7 +111,9 @@ export function App() {
           modules={modules}
           loading={loading}
           onOpenScene={openScene}
-          onOpenNewModal={(mode, ref) => setNewModal({ open: true, mode, ref })}
+          onOpenNewModal={(mode, ref, blueprintId) => setNewModal({ open: true, mode, ref, blueprintId })}
+          onRefresh={refresh}
+          onNotify={notify}
         />
       )}
 
@@ -134,6 +141,7 @@ export function App() {
           scenes={scenes}
           initialMode={newModal.mode}
           initialRef={newModal.ref}
+          initialBlueprintId={newModal.blueprintId}
           onClose={() => setNewModal({ open: false })}
           onCreated={(id) => {
             setNewModal({ open: false });

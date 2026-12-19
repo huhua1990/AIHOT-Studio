@@ -84,6 +84,8 @@ export interface SceneRecord {
   domain: string;
   engineVersion: string;
   hostId?: string;
+  apiPort?: number;
+  workerEnabled?: boolean;
   sidecarToken: string;
   activeReleaseId: string | null;
   latestVersion: number;

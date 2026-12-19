@@ -33,7 +33,9 @@ import {
   type SidecarStatusReport,
 } from "@aihot-studio/protocol";
 import { validateBundle, type ValidationReport } from "@aihot-studio/validator";
+import { createBundleFromBlueprint, listBlueprints } from "./blueprints.ts";
 import { encryptSecret, generateSidecarToken, loadOrCreateMasterKey, maskSecret, verifyToken } from "./crypto.ts";
+import { allocateScenePort, LocalRuntimeSupervisor } from "./runtime-supervisor.ts";
 import { SidecarEventBus } from "./sse.ts";
 import { FileStudioStore } from "./store/file-store.ts";
 import {
@@ -117,6 +119,9 @@ function safeSceneView(scene: SceneRecord) {
     subject: scene.subject,
     domain: scene.domain,
     engineVersion: scene.engineVersion,
+    hostId: scene.hostId,
+    apiPort: scene.apiPort,
+    workerEnabled: scene.workerEnabled,
     activeReleaseId: scene.activeReleaseId,
     latestVersion: scene.latestVersion,
     createdAt: scene.createdAt,
@@ -133,6 +138,7 @@ export async function createControlServer(options: ControlServerOptions): Promis
   const store = options.store ?? new FileStudioStore(options.dataDir);
   const masterKey = await loadOrCreateMasterKey(options.dataDir, options.masterKey);
   const bus = new SidecarEventBus();
+  const supervisor = new LocalRuntimeSupervisor();
 
   const app = Fastify({
     logger: false,
@@ -143,9 +149,96 @@ export async function createControlServer(options: ControlServerOptions): Promis
 
   app.addHook("onClose", async () => {
     bus.closeAll();
+    await supervisor.stopAll();
   });
 
   const getRegistry = async () => loadModuleRegistry(options.registryDir);
+
+  async function publishSceneDraft(
+    id: string,
+    note?: string,
+  ): Promise<
+    | { ok: false; status: number; error: string; validation?: ValidationReport }
+    | { ok: true; release: Omit<ReleaseRecord, "files">; target: ReleaseTarget; scene: ReturnType<typeof safeSceneView> }
+  > {
+    const scene = await store.getScene(id);
+    if (!scene) return { ok: false, status: 404, error: "Scene not found" };
+    const draft = await store.getDraft(id);
+    if (!draft) return { ok: false, status: 404, error: "Draft not found" };
+
+    const registry = await getRegistry();
+    const bundle = deserializeBundle(draft.bundle);
+    bundle.manifest.enabledModules = Object.keys(bundle.modules?.enabled ?? {}).sort();
+
+    const validation = validateBundle(bundle, registry);
+    if (!validation.ok) {
+      return {
+        ok: false,
+        status: 422,
+        error: "Validation failed; fix errors before publishing",
+        validation,
+      };
+    }
+
+    const { meta, tarball, bundleSha256 } = await compileToTarball(bundle, registry, true);
+    const activeRel = scene.activeReleaseId ? await store.getRelease(scene.activeReleaseId) : null;
+    const diff = computeReleaseDiff(
+      activeRel ? releaseToSnapshot(activeRel) : null,
+      {
+        engineVersion: bundle.manifest.engineVersion,
+        domain: bundle.manifest.domain,
+        enabledModules: meta.enabledModules,
+        files: meta.files,
+      },
+    );
+
+    const version = scene.latestVersion + 1;
+    const releaseId = `rel_${id}_v${version}_${randomUUID().slice(0, 8)}`;
+    const now = new Date().toISOString();
+
+    const release: ReleaseRecord = {
+      id: releaseId,
+      sceneId: id,
+      version,
+      manifestHash: meta.manifestHash,
+      bundleSha256,
+      engineVersion: bundle.manifest.engineVersion,
+      domain: bundle.manifest.domain,
+      enabledModules: meta.enabledModules,
+      files: meta.files,
+      diffLevel: diff.level === "none" ? "L1" : diff.level,
+      changedFiles: diff.changedFiles,
+      requiresNameplates: diff.requiresNameplates,
+      requiresMigrate: diff.requiresMigrate,
+      hasSourceChanges: diff.hasSourceChanges,
+      validationSummary: { errors: validation.errors.length, warnings: validation.warnings.length },
+      validationReport: validation,
+      note: note?.trim() || undefined,
+      createdAt: now,
+    };
+
+    await store.saveRelease(release, tarball);
+    scene.latestVersion = version;
+    scene.activeReleaseId = releaseId;
+    scene.updatedAt = now;
+    await store.saveScene(scene);
+
+    const target = releaseToTarget(release);
+    bus.publish({
+      type: "release.published",
+      sceneId: id,
+      target,
+      timestamp: now,
+    });
+
+    const { files: _f, ...releaseSummary } = release;
+    return {
+      ok: true,
+      release: releaseSummary,
+      target,
+      scene: safeSceneView(scene),
+    };
+  }
 
   async function computeDraftStatus(
     scene: SceneRecord,
@@ -188,6 +281,10 @@ export async function createControlServer(options: ControlServerOptions): Promis
     };
   });
 
+  app.get("/api/studio/v1/blueprints", async () => ({
+    blueprints: listBlueprints(),
+  }));
+
   app.get("/api/studio/v1/scenes", async () => {
     const [scenes, registry] = await Promise.all([store.listScenes(), getRegistry()]);
     const items = await Promise.all(
@@ -213,6 +310,7 @@ export async function createControlServer(options: ControlServerOptions): Promis
           sourceCount: draft?.bundle.sources?.sources?.length ?? 0,
           promptCount: Object.keys(draft?.bundle.prompts ?? {}).length,
           heartbeat,
+          managedState: supervisor.getManagedState(scene.id),
         };
       }),
     );
@@ -221,7 +319,7 @@ export async function createControlServer(options: ControlServerOptions): Promis
 
   app.post("/api/studio/v1/scenes", async (req, reply) => {
     const body = (req.body ?? {}) as {
-      mode?: "template" | "extract" | "clone" | "ai";
+      mode?: "template" | "extract" | "clone" | "ai" | "blueprint" | "import";
       sceneId?: string;
       domain?: string;
       name?: string;
@@ -230,6 +328,8 @@ export async function createControlServer(options: ControlServerOptions): Promis
       repoPath?: string;
       ref?: string;
       sourceSceneId?: string;
+      blueprintId?: string;
+      bundle?: SerializedSceneBundle | { bundle: SerializedSceneBundle };
       industryPrompt?: string;
       llmBaseUrl?: string;
       llmModel?: string;
@@ -328,6 +428,49 @@ export async function createControlServer(options: ControlServerOptions): Promis
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         return reply.code(400).send({ error: `AI generation failed: ${msg}` });
+      }
+    } else if (mode === "blueprint") {
+      const blueprintId = body.blueprintId?.trim();
+      if (!blueprintId) {
+        return reply.code(400).send({ error: "blueprintId is required for blueprint mode" });
+      }
+      try {
+        bundle = createBundleFromBlueprint(blueprintId, {
+          sceneId,
+          domain,
+          name: body.name?.trim(),
+          subject: body.subject?.trim(),
+          engineVersion: body.engineVersion?.trim() || "1.0.0",
+        });
+      } catch (err) {
+        return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+      }
+    } else if (mode === "import") {
+      const raw = body.bundle;
+      if (!raw || typeof raw !== "object") {
+        return reply.code(400).send({ error: "bundle JSON is required for import mode" });
+      }
+      const serialized = ("bundle" in raw && raw.bundle && typeof raw.bundle === "object"
+        ? raw.bundle
+        : raw) as SerializedSceneBundle;
+      if (!serialized.manifest || !serialized.site?.SITE) {
+        return reply.code(400).send({ error: "导入的场景包格式无效（缺少 manifest 或 site.SITE）" });
+      }
+      try {
+        bundle = deserializeBundle(structuredClone(serialized));
+        bundle.manifest.sceneId = sceneId;
+        bundle.manifest.domain = domain;
+        if (body.name?.trim()) {
+          bundle.site.SITE.name = body.name.trim();
+          bundle.site.SITE.organization = { ...bundle.site.SITE.organization, name: body.name.trim() };
+        }
+        if (body.subject?.trim()) {
+          bundle.site.SITE.subject = body.subject.trim();
+        }
+        bundle.site.SITE.defaultUrl = `https://${domain}`;
+        bundle.site.SITE.mcpPrefix = sceneId.replace(/[^a-z0-9]/g, "") || "myhot";
+      } catch (err) {
+        return reply.code(400).send({ error: `场景包解析失败：${err instanceof Error ? err.message : String(err)}` });
       }
     } else {
       return reply.code(400).send({ error: `Unsupported mode: ${String(mode)}` });
@@ -476,80 +619,18 @@ export async function createControlServer(options: ControlServerOptions): Promis
 
   app.post("/api/studio/v1/scenes/:id/publish", async (req, reply) => {
     const { id } = req.params as { id: string };
-    const scene = await store.getScene(id);
-    if (!scene) return reply.code(404).send({ error: "Scene not found" });
-    const draft = await store.getDraft(id);
-    if (!draft) return reply.code(404).send({ error: "Draft not found" });
-
     const body = (req.body ?? {}) as { note?: string };
-    const registry = await getRegistry();
-    const bundle = deserializeBundle(draft.bundle);
-    bundle.manifest.enabledModules = Object.keys(bundle.modules?.enabled ?? {}).sort();
-
-    const validation = validateBundle(bundle, registry);
-    if (!validation.ok) {
-      return reply.code(422).send({
-        error: "Validation failed; fix errors before publishing",
-        validation,
+    const result = await publishSceneDraft(id, body.note);
+    if (!result.ok) {
+      return reply.code(result.status).send({
+        error: result.error,
+        ...(result.validation ? { validation: result.validation } : {}),
       });
     }
-
-    const { meta, tarball, bundleSha256 } = await compileToTarball(bundle, registry, true);
-    const activeRel = scene.activeReleaseId ? await store.getRelease(scene.activeReleaseId) : null;
-    const diff = computeReleaseDiff(
-      activeRel ? releaseToSnapshot(activeRel) : null,
-      {
-        engineVersion: bundle.manifest.engineVersion,
-        domain: bundle.manifest.domain,
-        enabledModules: meta.enabledModules,
-        files: meta.files,
-      },
-    );
-
-    const version = scene.latestVersion + 1;
-    const releaseId = `rel_${id}_v${version}_${randomUUID().slice(0, 8)}`;
-    const now = new Date().toISOString();
-
-    const release: ReleaseRecord = {
-      id: releaseId,
-      sceneId: id,
-      version,
-      manifestHash: meta.manifestHash,
-      bundleSha256,
-      engineVersion: bundle.manifest.engineVersion,
-      domain: bundle.manifest.domain,
-      enabledModules: meta.enabledModules,
-      files: meta.files,
-      diffLevel: diff.level === "none" ? "L1" : diff.level,
-      changedFiles: diff.changedFiles,
-      requiresNameplates: diff.requiresNameplates,
-      requiresMigrate: diff.requiresMigrate,
-      hasSourceChanges: diff.hasSourceChanges,
-      validationSummary: { errors: validation.errors.length, warnings: validation.warnings.length },
-      validationReport: validation,
-      note: body.note?.trim() || undefined,
-      createdAt: now,
-    };
-
-    await store.saveRelease(release, tarball);
-    scene.latestVersion = version;
-    scene.activeReleaseId = releaseId;
-    scene.updatedAt = now;
-    await store.saveScene(scene);
-
-    const target = releaseToTarget(release);
-    bus.publish({
-      type: "release.published",
-      sceneId: id,
-      target,
-      timestamp: now,
-    });
-
-    const { files: _f, ...releaseSummary } = release;
     return reply.code(201).send({
-      release: releaseSummary,
-      target,
-      scene: safeSceneView(scene),
+      release: result.release,
+      target: result.target,
+      scene: result.scene,
     });
   });
 
@@ -705,6 +786,184 @@ export async function createControlServer(options: ControlServerOptions): Promis
     return { hosts };
   });
 
+  app.post("/api/studio/v1/scenes/:id/start", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = (req.body ?? {}) as { apiPort?: number; workerEnabled?: boolean; hostId?: string };
+
+    let scene = await store.getScene(id);
+    if (!scene) return reply.code(404).send({ error: "Scene not found" });
+
+    const hosts = await store.listHosts();
+    const targetHostId = body.hostId?.trim() || scene.hostId || "local";
+    const host = hosts.find((h) => h.id === targetHostId) ?? hosts.find((h) => h.id === "local");
+    if (!host) return reply.code(400).send({ error: "未找到可用的本机宿主机节点" });
+    if ((host.runtimeMode ?? "docker") !== "local") {
+      return reply.code(400).send({ error: "当前仅支持对「本机进程（无 Docker）」节点执行一键启动" });
+    }
+    if (!host.engineRepoPath?.trim()) {
+      return reply.code(400).send({ error: "请先在「运维 → 宿主机管理」编辑本机节点，填写 AIHOT 引擎仓库路径" });
+    }
+
+    let autoPublished = false;
+    if (!scene.activeReleaseId) {
+      const pubRes = await publishSceneDraft(id, "Auto-published on start");
+      if (!pubRes.ok) {
+        return reply.code(pubRes.status).send({
+          error: `自动发布失败：${pubRes.error}`,
+          ...(pubRes.validation ? { validation: pubRes.validation } : {}),
+        });
+      }
+      autoPublished = true;
+      scene = (await store.getScene(id))!;
+    }
+
+    const allScenes = await store.listScenes();
+    const allHeartbeats = await Promise.all(allScenes.map((s) => store.getHeartbeat(s.id)));
+    const usedPorts: number[] = [];
+    allScenes.forEach((s, idx) => {
+      if (s.id === id) return;
+      if (s.apiPort) usedPorts.push(s.apiPort);
+      const hbPort = allHeartbeats[idx]?.apiPort;
+      if (hbPort) usedPorts.push(hbPort);
+    });
+
+    const existingHb = await store.getHeartbeat(id);
+    const apiPort =
+      (body.apiPort && Number.isInteger(body.apiPort) && body.apiPort > 0 ? body.apiPort : undefined) ??
+      scene.apiPort ??
+      existingHb?.apiPort ??
+      allocateScenePort(usedPorts, host.portRangeStart ?? 3001);
+
+    const workerEnabled =
+      body.workerEnabled !== undefined
+        ? Boolean(body.workerEnabled)
+        : scene.workerEnabled ?? existingHb?.workerEnabled ?? false;
+
+    scene.hostId = host.id;
+    scene.apiPort = apiPort;
+    scene.workerEnabled = workerEnabled;
+    scene.updatedAt = new Date().toISOString();
+    await store.saveScene(scene);
+
+    const reqHost = req.headers.host || "127.0.0.1:4100";
+    const controlPlaneUrl = `http://${reqHost}`;
+
+    try {
+      const started = await supervisor.startScene({
+        sceneId: id,
+        sidecarToken: scene.sidecarToken,
+        controlPlaneUrl,
+        scenesRoot: host.scenesRoot,
+        engineRepoPath: host.engineRepoPath.trim(),
+        engineRef: host.engineRef?.trim() || "dev",
+        pgAdminUrl: host.pgAdminUrl?.trim() || undefined,
+        pgContainer: host.pgContainer?.trim() || undefined,
+        apiPort,
+        workerEnabled,
+      });
+
+      const activeRel = scene.activeReleaseId ? await store.getRelease(scene.activeReleaseId) : null;
+      await store.saveHeartbeat({
+        sceneId: id,
+        appliedReleaseId: scene.activeReleaseId ?? "",
+        appliedVersion: activeRel?.version ?? 0,
+        appliedManifestHash: activeRel?.manifestHash ?? "",
+        phase: "building",
+        message: "Starting local runtime",
+        runtimeMode: "local",
+        siteUrl: `http://localhost:${apiPort}`,
+        apiPort,
+        workerEnabled,
+        sceneDir: started.sceneDir,
+        hostname: os.hostname(),
+        lastSeenAt: new Date().toISOString(),
+      });
+
+      return {
+        ok: true,
+        apiPort,
+        workerEnabled,
+        sceneDir: started.sceneDir,
+        autoPublished,
+      };
+    } catch (err) {
+      return reply.code(500).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/studio/v1/scenes/:id/stop", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const scene = await store.getScene(id);
+    if (!scene) return reply.code(404).send({ error: "Scene not found" });
+
+    const hb = await store.getHeartbeat(id);
+    const hosts = await store.listHosts();
+    const host = hosts.find((h) => h.id === (scene.hostId ?? "local")) ?? hosts.find((h) => h.id === "local");
+    const fallbackDir = host ? path.join(path.resolve(host.scenesRoot), id) : undefined;
+    const sceneDir = hb?.sceneDir ?? fallbackDir;
+
+    await supervisor.stopScene(id, sceneDir);
+
+    const now = new Date().toISOString();
+    await store.saveHeartbeat({
+      sceneId: id,
+      appliedReleaseId: hb?.appliedReleaseId ?? scene.activeReleaseId ?? "",
+      appliedVersion: hb?.appliedVersion ?? 0,
+      appliedManifestHash: hb?.appliedManifestHash ?? "",
+      phase: "stopped",
+      message: "Stopped by operator",
+      runtimeMode: hb?.runtimeMode ?? "local",
+      siteUrl: hb?.siteUrl ?? (scene.apiPort ? `http://localhost:${scene.apiPort}` : undefined),
+      apiPort: hb?.apiPort ?? scene.apiPort,
+      workerEnabled: false,
+      sceneDir: hb?.sceneDir ?? fallbackDir,
+      hostname: hb?.hostname ?? os.hostname(),
+      lastSeenAt: now,
+    });
+
+    return { ok: true };
+  });
+
+  app.post("/api/studio/v1/scenes/:id/worker", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = (req.body ?? {}) as { enabled?: boolean };
+    const enabled = Boolean(body.enabled);
+
+    const scene = await store.getScene(id);
+    if (!scene) return reply.code(404).send({ error: "Scene not found" });
+
+    scene.workerEnabled = enabled;
+    scene.updatedAt = new Date().toISOString();
+    await store.saveScene(scene);
+
+    const hb = await store.getHeartbeat(id);
+    const isRunning = hb?.phase === "applied" || supervisor.getManagedState(id) === "running";
+    let restarted = false;
+
+    if (isRunning && (hb?.runtimeMode ?? "local") === "local") {
+      const hosts = await store.listHosts();
+      const host = hosts.find((h) => h.id === (scene.hostId ?? "local")) ?? hosts.find((h) => h.id === "local");
+      if (host?.engineRepoPath?.trim()) {
+        const apiPort = scene.apiPort ?? hb?.apiPort ?? host.portRangeStart ?? 3001;
+        await supervisor.startScene({
+          sceneId: id,
+          sidecarToken: scene.sidecarToken,
+          controlPlaneUrl: `http://${req.headers.host || "127.0.0.1:4100"}`,
+          scenesRoot: host.scenesRoot,
+          engineRepoPath: host.engineRepoPath.trim(),
+          engineRef: host.engineRef?.trim() || "dev",
+          pgAdminUrl: host.pgAdminUrl?.trim() || undefined,
+          pgContainer: host.pgContainer?.trim() || undefined,
+          apiPort,
+          workerEnabled: enabled,
+        });
+        restarted = true;
+      }
+    }
+
+    return { ok: true, workerEnabled: enabled, restarted };
+  });
+
   app.post("/api/studio/v1/scenes/:id/restart", async (req, reply) => {
     const { id } = req.params as { id: string };
     const scene = await store.getScene(id);
@@ -769,6 +1028,13 @@ export async function createControlServer(options: ControlServerOptions): Promis
       label: body.label?.trim() || id,
       kind: body.kind === "ssh" ? "ssh" : "local",
       runtimeMode,
+      ...(body.engineRepoPath?.trim() ? { engineRepoPath: body.engineRepoPath.trim() } : {}),
+      ...(body.engineRef?.trim() ? { engineRef: body.engineRef.trim() } : {}),
+      ...(body.pgAdminUrl?.trim() ? { pgAdminUrl: body.pgAdminUrl.trim() } : {}),
+      ...(body.pgContainer?.trim() ? { pgContainer: body.pgContainer.trim() } : {}),
+      ...(body.portRangeStart && Number.isInteger(Number(body.portRangeStart))
+        ? { portRangeStart: Number(body.portRangeStart) }
+        : {}),
       ...(body.kind === "ssh" && body.sshHost ? { sshHost: body.sshHost.trim() } : {}),
       ...(body.kind === "ssh" && body.sshUser ? { sshUser: body.sshUser.trim() } : {}),
       ...(body.kind === "ssh" && body.sshPort ? { sshPort: Number(body.sshPort) } : {}),

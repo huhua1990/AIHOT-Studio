@@ -22,6 +22,19 @@ export interface DiffResult {
   domainChanged: boolean;
 }
 
+export interface BlueprintMeta {
+  id: string;
+  name: string;
+  defaultSceneId: string;
+  subject: string;
+  tagline: string;
+  description: string;
+  categories: string[];
+  sourceCount: number;
+  promptCount: number;
+  accent: "teal" | "emerald" | "amber" | "vermilion";
+}
+
 export interface ModuleMeta {
   name: string;
   packageName: string;
@@ -93,6 +106,10 @@ export interface SceneSummary {
   subject: string;
   domain: string;
   engineVersion: string;
+  hostId?: string;
+  apiPort?: number;
+  workerEnabled?: boolean;
+  managedState?: "running" | "starting" | "stopped";
   activeReleaseId: string | null;
   latestVersion: number;
   sidecarTokenHint: string;
@@ -178,6 +195,11 @@ export interface HostConfig {
   label: string;
   kind: "local" | "ssh";
   runtimeMode?: "docker" | "local";
+  engineRepoPath?: string;
+  engineRef?: string;
+  pgAdminUrl?: string;
+  pgContainer?: string;
+  portRangeStart?: number;
   sshHost?: string;
   sshUser?: string;
   sshPort?: number;
@@ -287,6 +309,7 @@ async function reqJson<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const studioApi = {
   listModules: () => reqJson<{ modules: ModuleMeta[] }>("/api/studio/v1/modules"),
+  listBlueprints: () => reqJson<{ blueprints: BlueprintMeta[] }>("/api/studio/v1/blueprints"),
   listScenes: () => reqJson<{ scenes: SceneSummary[] }>("/api/studio/v1/scenes"),
   getScene: (id: string) => reqJson<SceneDetailResponse>(`/api/studio/v1/scenes/${encodeURIComponent(id)}`),
   createScene: (payload: Record<string, unknown>) =>
@@ -342,6 +365,18 @@ export const studioApi = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  startScene: (id: string, payload: { apiPort?: number; workerEnabled?: boolean; hostId?: string } = {}) =>
+    reqJson<{ ok: boolean; apiPort: number; workerEnabled: boolean; sceneDir: string; autoPublished: boolean }>(
+      `/api/studio/v1/scenes/${encodeURIComponent(id)}/start`,
+      { method: "POST", body: JSON.stringify(payload) },
+    ),
+  stopScene: (id: string) =>
+    reqJson<{ ok: boolean }>(`/api/studio/v1/scenes/${encodeURIComponent(id)}/stop`, { method: "POST" }),
+  setSceneWorker: (id: string, enabled: boolean) =>
+    reqJson<{ ok: boolean; workerEnabled: boolean; restarted: boolean }>(
+      `/api/studio/v1/scenes/${encodeURIComponent(id)}/worker`,
+      { method: "POST", body: JSON.stringify({ enabled }) },
+    ),
   restartScene: (id: string) =>
     reqJson<{ ok: boolean }>(`/api/studio/v1/scenes/${encodeURIComponent(id)}/restart`, { method: "POST" }),
   getSceneLogs: (id: string, role: "api" | "worker" = "api", lines = 120) =>

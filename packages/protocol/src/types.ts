@@ -8,6 +8,7 @@ export type SidecarPhase =
   | "api_applied"
   | "worker_draining"
   | "applied"
+  | "stopped"
   | "failed";
 
 export interface ReleaseTarget {

@@ -8,6 +8,11 @@ export interface HostConfig {
   label: string;
   kind: "local" | "ssh";
   runtimeMode?: "docker" | "local";
+  engineRepoPath?: string;
+  engineRef?: string;
+  pgAdminUrl?: string;
+  pgContainer?: string;
+  portRangeStart?: number;
   sshHost?: string;
   sshUser?: string;
   sshPort?: number;
