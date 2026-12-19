@@ -1,0 +1,7 @@
+# Template for /srv/aihot-platform/shared/caddy/Caddyfile.d/{{SCENE_ID}}.caddy
+{{SITE_DOMAIN}} {
+  encode zstd gzip
+  reverse_proxy scene-{{SCENE_ID}}-api:3000 {
+    header_up X-Real-IP {remote_host}
+  }
+}

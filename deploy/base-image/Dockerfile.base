@@ -1,0 +1,31 @@
+# Base engine image built from an unmodified upstream AIHOT checkout (plus optional shared modules/).
+# Usage (run from upstream AIHOT repo root):
+#   docker build -f /path/to/AIHOT-Studio/deploy/base-image/Dockerfile.base -t aihot-base:1.0.0 .
+
+FROM node:24-bookworm-slim AS base
+WORKDIR /app
+
+# Copy workspace manifests and lockfile first for layer caching.
+COPY package.json package-lock.json tsconfig.base.json ./
+COPY apps/api/package.json apps/api/
+COPY apps/worker/package.json apps/worker/
+COPY apps/web/package.json apps/web/
+COPY packages/contracts/package.json packages/contracts/
+COPY packages/backend/package.json packages/backend/
+COPY site/package.json site/
+COPY industry/package.json industry/
+COPY modules/ modules/
+
+RUN npm ci --no-audit --no-fund
+
+# Copy engine source code (site/ and industry/ will be overridden via bind mounts per scene).
+COPY apps/ apps/
+COPY packages/ packages/
+COPY database/ database/
+COPY scripts/ scripts/
+COPY assets/ assets/
+COPY site/ site/
+COPY industry/ industry/
+
+ENV NODE_ENV=production
+CMD ["node", "apps/api/src/main.ts"]

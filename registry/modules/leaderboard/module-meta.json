@@ -1,0 +1,40 @@
+{
+  "name": "leaderboard",
+  "packageName": "@aihot/leaderboard",
+  "version": "1.0.0",
+  "displayName": "模型榜单",
+  "description": "抓取并展示模型能力与价格榜单页面",
+  "engineCompat": ">=1.0.0",
+  "entries": {
+    "module": "@aihot/leaderboard/module",
+    "server": "@aihot/leaderboard/server",
+    "web": "@aihot/leaderboard/web"
+  },
+  "exports": {
+    "module": "leaderboardModule",
+    "server": "leaderboardServerModule",
+    "web": "leaderboardWebModule"
+  },
+  "envKeys": [],
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "title": {
+        "type": "string",
+        "description": "榜单页面标题",
+        "default": "模型榜"
+      },
+      "sourceUrl": {
+        "type": "string",
+        "format": "uri",
+        "description": "榜单数据源 URL"
+      },
+      "syncCron": {
+        "type": "string",
+        "description": "抓取 Cron 表达式（Asia/Shanghai）",
+        "default": "0 */6 * * *"
+      }
+    },
+    "required": []
+  }
+}

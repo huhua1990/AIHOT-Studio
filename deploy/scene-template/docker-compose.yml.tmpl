@@ -1,0 +1,64 @@
+# Render placeholders: {{SCENE_ID}}, {{ENGINE_VERSION}}, {{SITE_URL}}, {{DB_NAME}}, {{DB_USER}}
+name: scene-{{SCENE_ID}}
+
+x-app: &app
+  image: aihot-base:{{ENGINE_VERSION}}
+  restart: unless-stopped
+
+x-scene-volumes: &scene-volumes
+  - ./current/site:/app/site:ro
+  - ./current/industry:/app/industry:ro
+  - ./current/web-build:/app/apps/web/build:ro
+  - ./data:/data
+
+x-backend: &backend
+  <<: *app
+  env_file: .env
+  environment: &backend-env
+    NODE_ENV: production
+    DATABASE_URL: postgres://${DB_USER}:${DB_PASSWORD}@postgres:5432/${DB_NAME}
+    AIHOT_DATA_DIR: /data
+    INGEST_RATE_LIMIT: ${INGEST_RATE_LIMIT:-10}
+  volumes: *scene-volumes
+  networks:
+    - aihot-db
+
+services:
+  setup:
+    <<: *backend
+    restart: "no"
+    command: ["sh", "-c", "node scripts/migrate.ts && node scripts/seed.ts"]
+
+  api:
+    <<: *backend
+    container_name: scene-{{SCENE_ID}}-api
+    command: ["node", "apps/api/src/main.ts"]
+    environment:
+      <<: *backend-env
+      API_HOST: 0.0.0.0
+      API_PORT: "3000"
+      SITE_URL: {{SITE_URL}}
+      AIHOT_RELEASE: ${AIHOT_RELEASE:-}
+    networks:
+      - aihot-db
+      - aihot-edge
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+
+  worker:
+    <<: *backend
+    command: ["node", "apps/worker/src/main.ts"]
+    # Respect AIHOT's graceful drain window (STOP_TIMEOUT_MS = 470s) so paid calls finish cleanly.
+    stop_grace_period: 515s
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+
+networks:
+  aihot-db:
+    external: true
+    name: aihot-db
+  aihot-edge:
+    external: true
+    name: aihot-edge

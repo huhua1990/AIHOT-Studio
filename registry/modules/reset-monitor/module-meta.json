@@ -1,0 +1,35 @@
+{
+  "name": "reset-monitor",
+  "packageName": "@aihot/reset-monitor",
+  "version": "1.0.0",
+  "displayName": "重置监控",
+  "description": "监控并展示额度或状态重置时间线与日历",
+  "engineCompat": ">=1.0.0",
+  "entries": {
+    "module": "@aihot/reset-monitor/module",
+    "server": "@aihot/reset-monitor/server",
+    "web": "@aihot/reset-monitor/web"
+  },
+  "exports": {
+    "module": "resetMonitorModule",
+    "server": "resetMonitorServerModule",
+    "web": "resetMonitorWebModule"
+  },
+  "envKeys": [],
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "title": {
+        "type": "string",
+        "description": "监控页面标题",
+        "default": "重置监控"
+      },
+      "syncCron": {
+        "type": "string",
+        "description": "监控同步 Cron 表达式（Asia/Shanghai）",
+        "default": "*/15 * * * *"
+      }
+    },
+    "required": []
+  }
+}

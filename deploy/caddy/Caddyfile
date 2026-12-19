@@ -1,0 +1,6 @@
+{
+  # Global Caddy settings
+  # email ops@example.com
+}
+
+import /etc/caddy/Caddyfile.d/*.caddy
