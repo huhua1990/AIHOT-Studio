@@ -5,6 +5,7 @@ import { ModuleCatalog } from "./components/ModuleCatalog.tsx";
 import { NewSceneModal } from "./components/NewSceneModal.tsx";
 import { SceneOverview } from "./components/SceneOverview.tsx";
 import { SceneWorkspace } from "./components/SceneWorkspace.tsx";
+import { IconPlus } from "./components/ui.tsx";
 
 export function App() {
   const [view, setView] = useState<"scenes" | "modules" | "audit" | "workspace">("scenes");
@@ -59,13 +60,10 @@ export function App() {
           }}
         >
           <span className="brand-mark">S</span>
-          <span>
-            <span className="brand-title">AIHOT Studio</span>
-            <span className="brand-sub">Multi-Scene Control Plane</span>
-          </span>
+          <span className="brand-title">AIHOT Studio</span>
         </button>
 
-        <nav className="nav-pills">
+        <nav className="nav-pills" aria-label="主导航">
           <button
             type="button"
             className={`nav-pill ${view === "scenes" || view === "workspace" ? "active" : ""}`}
@@ -74,21 +72,21 @@ export function App() {
               void refresh();
             }}
           >
-            场景总览
+            场景
           </button>
           <button
             type="button"
             className={`nav-pill ${view === "modules" ? "active" : ""}`}
             onClick={() => setView("modules")}
           >
-            公共模块库
+            模块
           </button>
           <button
             type="button"
             className={`nav-pill ${view === "audit" ? "active" : ""}`}
             onClick={() => setView("audit")}
           >
-            巡检与宿主机
+            运维
           </button>
         </nav>
 
@@ -97,13 +95,15 @@ export function App() {
           className="btn btn-primary btn-sm"
           onClick={() => setNewModal({ open: true, mode: "extract", ref: "dev" })}
         >
-          + 新建场景
+          <IconPlus size={13} />
+          新建场景
         </button>
       </header>
 
       {view === "scenes" && (
         <SceneOverview
           scenes={scenes}
+          modules={modules}
           loading={loading}
           onOpenScene={openScene}
           onOpenNewModal={(mode, ref) => setNewModal({ open: true, mode, ref })}
@@ -112,7 +112,9 @@ export function App() {
 
       {view === "modules" && <ModuleCatalog modules={modules} />}
 
-      {view === "audit" && <AuditHostsView onNotify={notify} />}
+      {view === "audit" && (
+        <AuditHostsView scenes={scenes} onRefresh={refresh} onOpenScene={openScene} onNotify={notify} />
+      )}
 
       {view === "workspace" && activeSceneId && (
         <SceneWorkspace
@@ -136,7 +138,7 @@ export function App() {
           onCreated={(id) => {
             setNewModal({ open: false });
             void refresh();
-            openScene(id, "overview");
+            openScene(id);
           }}
           onNotify={notify}
         />

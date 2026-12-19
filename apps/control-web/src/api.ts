@@ -47,6 +47,12 @@ export interface HeartbeatRecord {
   appliedManifestHash: string;
   phase: string;
   message?: string;
+  runtimeMode?: "docker" | "local";
+  siteUrl?: string;
+  apiPort?: number;
+  workerEnabled?: boolean;
+  sceneDir?: string;
+  hostname?: string;
   lastSeenAt: string;
 }
 
@@ -171,12 +177,21 @@ export interface HostConfig {
   id: string;
   label: string;
   kind: "local" | "ssh";
+  runtimeMode?: "docker" | "local";
   sshHost?: string;
   sshUser?: string;
   sshPort?: number;
   scenesRoot: string;
   caddyContainer?: string;
   createdAt: string;
+}
+
+export interface SceneLogsResponse {
+  mode: string;
+  role: "api" | "worker";
+  logPath: string | null;
+  content: string | null;
+  events: DeployEventRecord[];
 }
 
 export interface TierMetrics {
@@ -327,6 +342,12 @@ export const studioApi = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  restartScene: (id: string) =>
+    reqJson<{ ok: boolean }>(`/api/studio/v1/scenes/${encodeURIComponent(id)}/restart`, { method: "POST" }),
+  getSceneLogs: (id: string, role: "api" | "worker" = "api", lines = 120) =>
+    reqJson<SceneLogsResponse>(
+      `/api/studio/v1/scenes/${encodeURIComponent(id)}/logs?role=${encodeURIComponent(role)}&lines=${lines}`,
+    ),
   deleteHost: (hostId: string) =>
     reqJson<{ ok: boolean }>(`/api/studio/v1/hosts/${encodeURIComponent(hostId)}`, { method: "DELETE" }),
 };

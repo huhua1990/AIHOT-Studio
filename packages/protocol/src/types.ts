@@ -40,6 +40,12 @@ export interface SidecarStatusReport {
   level?: DiffLevel;
   message?: string;
   logExcerpt?: string;
+  runtimeMode?: "docker" | "local";
+  siteUrl?: string;
+  apiPort?: number;
+  workerEnabled?: boolean;
+  sceneDir?: string;
+  hostname?: string;
   timestamp: string;
 }
 

@@ -7,6 +7,7 @@ export interface HostConfig {
   id: string;
   label: string;
   kind: "local" | "ssh";
+  runtimeMode?: "docker" | "local";
   sshHost?: string;
   sshUser?: string;
   sshPort?: number;

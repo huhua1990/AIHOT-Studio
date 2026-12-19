@@ -146,6 +146,12 @@ export interface HeartbeatRecord {
   appliedManifestHash: string;
   phase: SidecarPhase;
   message?: string;
+  runtimeMode?: "docker" | "local";
+  siteUrl?: string;
+  apiPort?: number;
+  workerEnabled?: boolean;
+  sceneDir?: string;
+  hostname?: string;
   lastSeenAt: string;
 }
 

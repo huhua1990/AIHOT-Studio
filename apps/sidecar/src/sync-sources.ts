@@ -170,12 +170,24 @@ export function buildSourceSyncSql(plan: SourceSyncPlan): string {
   return `${lines.join("\n")}\n`;
 }
 
-/** Execute L1 source synchronization using `psql` against the scene's PostgreSQL database. */
+/** Execute L1 source synchronization using local `psql` or `docker exec <pgContainer> psql`. */
 export class PsqlSourceSyncExecutor implements SourceSyncExecutor {
   private readonly databaseUrl: string;
+  private readonly pgContainer: string | null;
 
-  constructor(databaseUrl: string) {
+  constructor(databaseUrl: string, pgContainer: string | null = null) {
     this.databaseUrl = databaseUrl;
+    this.pgContainer = pgContainer;
+  }
+
+  private async runPsql(args: string[]): Promise<string> {
+    if (this.pgContainer) {
+      const containerUrl = this.databaseUrl.replace("@localhost:", "@127.0.0.1:");
+      const { stdout } = await execFileAsync("docker", ["exec", this.pgContainer, "psql", containerUrl, ...args]);
+      return stdout;
+    }
+    const { stdout } = await execFileAsync("psql", [this.databaseUrl, ...args]);
+    return stdout;
   }
 
   async sync(desiredSources: SourceDef[]): Promise<SourceSyncResult> {
@@ -183,13 +195,13 @@ export class PsqlSourceSyncExecutor implements SourceSyncExecutor {
       "SELECT COALESCE(json_agg(t), '[]'::json) FROM (" +
       "SELECT id, name, kind, config, tier, owner_entity_id, participation_mode, interval_minutes, tags, site_fulltext, syndicate_fulltext, enabled FROM sources ORDER BY id" +
       ") t;";
-    const { stdout } = await execFileAsync("psql", [this.databaseUrl, "-tA", "-c", querySql]);
+    const stdout = await this.runPsql(["-tA", "-c", querySql]);
     const existingRows = JSON.parse(stdout.trim() || "[]") as ExistingSourceRow[];
     const plan = planSourceSync(desiredSources, existingRows);
 
     if (plan.toInsert.length > 0 || plan.toUpdate.length > 0 || plan.toPause.length > 0) {
       const applySql = buildSourceSyncSql(plan);
-      await execFileAsync("psql", [this.databaseUrl, "-v", "ON_ERROR_STOP=1", "-c", applySql]);
+      await this.runPsql(["-v", "ON_ERROR_STOP=1", "-c", applySql]);
     }
 
     return {

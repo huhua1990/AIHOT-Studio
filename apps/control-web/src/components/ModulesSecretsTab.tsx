@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { studioApi, type ModuleMeta, type SecretSummary, type SerializedSceneBundle } from "../api.ts";
+import { InfoTip, OptionalSection } from "./ui.tsx";
 
 export interface ModulesSecretsTabProps {
   sceneId: string;
@@ -64,7 +65,7 @@ export function ModulesSecretsTab({
       setSecKey("");
       setSecVal("");
       await onRefreshSecrets();
-      onNotify("密钥已加密保存（AES-256-GCM）");
+      onNotify("密钥已加密保存");
     } catch (err) {
       onNotify(err instanceof Error ? err.message : String(err), true);
     } finally {
@@ -86,9 +87,16 @@ export function ModulesSecretsTab({
     <div className="section-stack">
       <div className="card">
         <div className="card-header">
-          <h3>公共模块挂载</h3>
-          <span className="badge badge-L3">变更触发 L3 + 自动迁移</span>
+          <div className="title-with-tip">
+            <h3>公共模块挂载</h3>
+            <InfoTip
+              title="按需启用 · 变更触发 L3"
+              content="启用或关闭模块后发布，会自动触发 L3 增量构建与数据库结构迁移。不需要任何附加能力时可直接跳过。"
+            />
+          </div>
+          <span className="badge badge-L3">变更触发 L3</span>
         </div>
+
         <div className="module-grid">
           {modules.map((meta) => {
             const isOn = meta.name in enabledMap;
@@ -98,9 +106,7 @@ export function ModulesSecretsTab({
                 <div className="row-between">
                   <div>
                     <strong style={{ fontSize: 15 }}>{meta.displayName}</strong>
-                    <div className="mono" style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
-                      {meta.packageName}
-                    </div>
+                    <div style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>版本 {meta.version}</div>
                   </div>
                   <button
                     type="button"
@@ -141,26 +147,37 @@ export function ModulesSecretsTab({
         </div>
       </div>
 
-      <div className="card">
-        <div className="card-header">
-          <h3>实例密钥（AES-256-GCM 加密存储）</h3>
+      <OptionalSection
+        title="实例密钥与场景导出"
+        summary="未单独配置实例密钥时，场景运行期自动继承宿主机默认环境变量；需要独立密钥或离线备份时再展开。"
+        items={[
+          { name: "实例密钥", desc: secrets.length > 0 ? `已加密保存 ${secrets.length} 项` : "未配置（继承宿主机默认）" },
+          { name: "场景包导出", desc: "支持一键导出纯配置 JSON（自动剔除密钥）" },
+        ]}
+      >
+        <div className="row-between">
+          <div className="title-with-tip">
+            <h3 style={{ fontSize: 16 }}>实例密钥</h3>
+            <InfoTip content="采用 AES-256-GCM 加密存储，保存后永久脱敏展示。" />
+          </div>
           <a className="btn btn-sm" href={studioApi.exportUrl(sceneId)} download>
-            导出场景包 JSON（不含密钥）
+            导出场景包（JSON）
           </a>
         </div>
-        <form onSubmit={saveSecret} className="form-grid" style={{ marginBottom: 16 }}>
+
+        <form onSubmit={saveSecret} className="form-grid">
           <div className="field">
-            <label>环境变量名（大写字母、数字、下划线）</label>
+            <label>变量名（大写字母、数字、下划线）</label>
             <input
               className="input mono"
-              placeholder="e.g. LLM_API_KEY"
+              placeholder="如：LLM_API_KEY"
               value={secKey}
               onChange={(e) => setSecKey(e.target.value)}
               required
             />
           </div>
           <div className="field">
-            <label>密钥值（保存后永久脱敏）</label>
+            <label>密钥值</label>
             <div style={{ display: "flex", gap: 8 }}>
               <input
                 className="input mono"
@@ -178,13 +195,13 @@ export function ModulesSecretsTab({
         </form>
 
         {secrets.length === 0 ? (
-          <p style={{ color: "var(--ink-muted)", margin: 0 }}>暂未配置密钥。</p>
+          <p style={{ color: "var(--ink-muted)", margin: 0, fontSize: 13 }}>暂未单独配置实例密钥。</p>
         ) : (
           <div className="table-wrap">
             <table className="studio-table">
               <thead>
                 <tr>
-                  <th>Key</th>
+                  <th>变量名</th>
                   <th>脱敏预览</th>
                   <th>更新时间</th>
                   <th>操作</th>
@@ -209,7 +226,7 @@ export function ModulesSecretsTab({
             </table>
           </div>
         )}
-      </div>
+      </OptionalSection>
     </div>
   );
 }

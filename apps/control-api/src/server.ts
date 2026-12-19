@@ -705,6 +705,53 @@ export async function createControlServer(options: ControlServerOptions): Promis
     return { hosts };
   });
 
+  app.post("/api/studio/v1/scenes/:id/restart", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const scene = await store.getScene(id);
+    if (!scene) return reply.code(404).send({ error: "Scene not found" });
+
+    bus.publish({
+      type: "scene.restart",
+      sceneId: id,
+      timestamp: new Date().toISOString(),
+    });
+    return { ok: true };
+  });
+
+  app.get("/api/studio/v1/scenes/:id/logs", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const query = (req.query ?? {}) as { role?: string; lines?: string };
+    const role = query.role === "worker" ? "worker" : "api";
+    const rawLines = Number(query.lines ?? "120");
+    const lines = Number.isFinite(rawLines) ? Math.min(500, Math.max(10, Math.floor(rawLines))) : 120;
+
+    const scene = await store.getScene(id);
+    if (!scene) return reply.code(404).send({ error: "Scene not found" });
+
+    const [heartbeat, events] = await Promise.all([
+      store.getHeartbeat(id),
+      store.listDeployEvents(id, 40),
+    ]);
+
+    if (heartbeat?.runtimeMode === "local" && heartbeat.sceneDir) {
+      const logPath = path.join(path.resolve(heartbeat.sceneDir), "logs", `${role}.log`);
+      if (existsSync(logPath)) {
+        const raw = await readFile(logPath, "utf8");
+        const tail = raw.split(/\r?\n/).slice(-lines).join("\n");
+        return { mode: "local", role, logPath, content: tail, events };
+      }
+      return { mode: "local", role, logPath, content: "", events };
+    }
+
+    return {
+      mode: heartbeat?.runtimeMode ?? "unknown",
+      role,
+      logPath: null,
+      content: null,
+      events,
+    };
+  });
+
   app.post("/api/studio/v1/hosts", async (req, reply) => {
     const body = (req.body ?? {}) as Partial<HostConfig>;
     const id = body.id?.trim() ?? "";
@@ -714,19 +761,23 @@ export async function createControlServer(options: ControlServerOptions): Promis
     if (body.kind === "ssh" && (!body.sshHost?.trim() || !body.sshUser?.trim())) {
       return reply.code(400).send({ error: "sshHost and sshUser are required for ssh hosts" });
     }
+    const existingHosts = await store.listHosts();
+    const existing = existingHosts.find((h) => h.id === id);
+    const runtimeMode = body.runtimeMode === "local" ? "local" : "docker";
     const host: HostConfig = {
       id,
       label: body.label?.trim() || id,
       kind: body.kind === "ssh" ? "ssh" : "local",
-      ...(body.sshHost ? { sshHost: body.sshHost.trim() } : {}),
-      ...(body.sshUser ? { sshUser: body.sshUser.trim() } : {}),
-      ...(body.sshPort ? { sshPort: Number(body.sshPort) } : {}),
+      runtimeMode,
+      ...(body.kind === "ssh" && body.sshHost ? { sshHost: body.sshHost.trim() } : {}),
+      ...(body.kind === "ssh" && body.sshUser ? { sshUser: body.sshUser.trim() } : {}),
+      ...(body.kind === "ssh" && body.sshPort ? { sshPort: Number(body.sshPort) } : {}),
       scenesRoot: body.scenesRoot?.trim() || "/srv/aihot-platform/scenes",
       ...(body.caddyContainer ? { caddyContainer: body.caddyContainer.trim() } : {}),
-      createdAt: new Date().toISOString(),
+      createdAt: existing?.createdAt ?? new Date().toISOString(),
     };
     await store.saveHost(host);
-    return reply.code(201).send({ host });
+    return reply.code(existing ? 200 : 201).send({ host });
   });
 
   app.delete("/api/studio/v1/hosts/:hostId", async (req, reply) => {
@@ -828,6 +879,12 @@ export async function createControlServer(options: ControlServerOptions): Promis
       appliedManifestHash: report.manifestHash,
       phase: report.phase,
       message: report.message,
+      ...(report.runtimeMode ? { runtimeMode: report.runtimeMode } : {}),
+      ...(report.siteUrl ? { siteUrl: report.siteUrl } : {}),
+      ...(report.apiPort !== undefined ? { apiPort: report.apiPort } : {}),
+      ...(report.workerEnabled !== undefined ? { workerEnabled: report.workerEnabled } : {}),
+      ...(report.sceneDir ? { sceneDir: report.sceneDir } : {}),
+      ...(report.hostname ? { hostname: report.hostname } : {}),
       lastSeenAt: now,
     });
 

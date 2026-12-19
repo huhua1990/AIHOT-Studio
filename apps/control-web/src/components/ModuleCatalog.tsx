@@ -1,31 +1,46 @@
 import type { ModuleMeta } from "../api.ts";
+import { IconPuzzle, InfoTip } from "./ui.tsx";
 
 export function ModuleCatalog({ modules }: { modules: ModuleMeta[] }) {
   return (
     <div className="page-wrap">
-      <section className="hero">
-        <div>
-          <div className="hero-kicker">Reusable Module Registry</div>
-          <h1>公共模块库</h1>
-          <p>
-            一次开发、多场景按需勾选启用并注入参数。所有模块均读取自 <code>registry/modules/*/module-meta.json</code>，
-            编译时自动装配到 <code>site/modules/&#123;index,server,web&#125;.ts</code>。
-          </p>
+      <header className="page-head">
+        <div className="page-head-title">
+          <h1>模块</h1>
+          <InfoTip
+            title="可复用公共模块"
+            content="一次开发、多场景按需勾选启用并注入参数。所有模块均自动扫描注册表，编译时自动装配到对应场景中。"
+          />
         </div>
-      </section>
+        <div className="page-head-meta">
+          <span className="badge badge-neutral">共 {modules.length} 个</span>
+        </div>
+      </header>
 
       <div className="module-grid">
         {modules.map((mod) => (
-          <div key={mod.name} className="card">
-            <div className="row-between" style={{ marginBottom: 8 }}>
-              <h3 style={{ fontSize: 20 }}>{mod.displayName}</h3>
+          <div key={mod.name} className="card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            <div className="row-between">
+              <div className="title-with-tip">
+                <span
+                  style={{
+                    width: 30,
+                    height: 30,
+                    borderRadius: 8,
+                    display: "grid",
+                    placeItems: "center",
+                    background: "var(--teal-tint)",
+                    color: "var(--teal)",
+                  }}
+                >
+                  <IconPuzzle size={15} />
+                </span>
+                <h3 style={{ fontSize: 19 }}>{mod.displayName}</h3>
+              </div>
               <span className="badge badge-teal">v{mod.version}</span>
             </div>
-            <div className="mono" style={{ fontSize: 12, color: "var(--ink-muted)", marginBottom: 10 }}>
-              {mod.packageName}
-            </div>
-            <p style={{ color: "var(--ink-soft)", margin: "0 0 14px" }}>{mod.description}</p>
-            <div className="chip-row">
+            <p style={{ color: "var(--ink-soft)", margin: 0 }}>{mod.description}</p>
+            <div className="chip-row" style={{ marginTop: "auto", paddingTop: 4 }}>
               {Object.keys(mod.configSchema.properties ?? {}).map((prop) => (
                 <span key={prop} className="badge badge-neutral">
                   {prop}

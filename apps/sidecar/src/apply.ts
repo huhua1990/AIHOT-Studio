@@ -25,6 +25,15 @@ import {
 } from "./storage.ts";
 import type { SourceSyncExecutor } from "./sync-sources.ts";
 
+export interface SidecarRuntimeInfo {
+  runtimeMode: "docker" | "local";
+  siteUrl?: string;
+  apiPort?: number;
+  workerEnabled?: boolean;
+  sceneDir?: string;
+  hostname?: string;
+}
+
 export interface ReleaseApplierDeps {
   sceneDir: string;
   keepReleases: number;
@@ -32,12 +41,13 @@ export interface ReleaseApplierDeps {
   reportStatus: (report: SidecarStatusReport) => Promise<void>;
   runtime: RuntimeExecutor;
   sourceSync: SourceSyncExecutor | null;
+  runtimeInfo?: SidecarRuntimeInfo;
 }
 
 function makeReport(
   target: ReleaseTarget,
   phase: SidecarPhase,
-  opts: { level?: DiffLevel; message?: string; logExcerpt?: string } = {},
+  opts: { level?: DiffLevel; message?: string; logExcerpt?: string; runtimeInfo?: SidecarRuntimeInfo } = {},
 ): SidecarStatusReport {
   return {
     releaseId: target.releaseId,
@@ -47,6 +57,7 @@ function makeReport(
     level: opts.level,
     message: opts.message,
     logExcerpt: opts.logExcerpt,
+    ...(opts.runtimeInfo ?? {}),
     timestamp: new Date().toISOString(),
   };
 }
@@ -92,6 +103,45 @@ export class ReleaseApplier {
     }
   }
 
+  private report(
+    target: ReleaseTarget,
+    phase: SidecarPhase,
+    opts: { level?: DiffLevel; message?: string; logExcerpt?: string } = {},
+  ): Promise<void> {
+    return this.deps.reportStatus(makeReport(target, phase, { ...opts, runtimeInfo: this.deps.runtimeInfo }));
+  }
+
+  /** Gracefully restart api and worker processes for the currently applied release. */
+  async restartRuntime(): Promise<void> {
+    const state = await readSidecarState(this.deps.sceneDir);
+    if (!state || !state.appliedReleaseId || state.appliedVersion === null) {
+      return;
+    }
+    const target: ReleaseTarget = {
+      releaseId: state.appliedReleaseId,
+      version: state.appliedVersion,
+      manifestHash: state.appliedManifestHash ?? "",
+      engineVersion: state.appliedEngineVersion ?? "1.0.0",
+      domain: state.appliedDomain ?? "",
+      diffLevel: "L2",
+      changedFiles: [],
+      requiresNameplates: false,
+      requiresMigrate: false,
+      hasSourceChanges: false,
+      bundleUrl: "",
+    };
+    try {
+      await this.deps.runtime.restartApi();
+      await this.report(target, "api_applied", { level: "L2", message: "API restarted" });
+      await this.report(target, "worker_draining", { level: "L2" });
+      await this.deps.runtime.drainRestartWorker();
+      await this.report(target, "applied", { level: "L2", message: "Restarted runtime" });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      await this.report(target, "failed", { message, logExcerpt: message.slice(0, 1000) });
+    }
+  }
+
   async applyOnce(target: ReleaseTarget): Promise<void> {
     const state = await readSidecarState(this.deps.sceneDir);
     if (
@@ -114,7 +164,7 @@ export class ReleaseApplier {
 
       let nextMeta = cacheHit ? await readReleaseMeta(nextDir) : null;
       if (!cacheHit) {
-        await this.deps.reportStatus(makeReport(target, "downloading"));
+        await this.report(target, "downloading");
         const tarball = await this.deps.downloadBundle(target);
         const staged = await stageReleaseTarball(this.deps.sceneDir, target.version, tarball, {
           expectedManifestHash: target.manifestHash,
@@ -154,7 +204,7 @@ export class ReleaseApplier {
 
       if (level === "L1") {
         if (this.deps.sourceSync && needsSources) {
-          await this.deps.reportStatus(makeReport(target, "syncing_sources", { level }));
+          await this.report(target, "syncing_sources", { level });
           const sourcesPath = path.join(nextDir, "industry", "sources.json");
           if (existsSync(sourcesPath)) {
             const parsed = JSON.parse(await readFile(sourcesPath, "utf8")) as { sources: SourceDef[] };
@@ -176,14 +226,16 @@ export class ReleaseApplier {
           updatedAt: new Date().toISOString(),
         });
         await pruneOldReleases(this.deps.sceneDir, this.deps.keepReleases, target.version);
-        await this.deps.reportStatus(
-          makeReport(target, "applied", { level, message: cacheHit ? "Applied L1 from cache" : "Applied L1 without restart" }),
+        await this.report(
+          target,
+          "applied",
+          { level, message: cacheHit ? "Applied L1 from cache" : "Applied L1 without restart" },
         );
         return;
       }
 
       if (needsBuild) {
-        await this.deps.reportStatus(makeReport(target, "building", { level }));
+        await this.report(target, "building", { level });
         await this.deps.runtime.runWebBuild({
           releaseDir: nextDir,
           engineVersion: target.engineVersion,
@@ -194,7 +246,7 @@ export class ReleaseApplier {
       }
 
       if (needsMigrate && level === "L3") {
-        await this.deps.reportStatus(makeReport(target, "migrating", { level }));
+        await this.report(target, "migrating", { level });
         await this.deps.runtime.runMigrate(nextDir);
       }
 
@@ -215,13 +267,13 @@ export class ReleaseApplier {
       await atomicSwitchCurrent(this.deps.sceneDir, target.version);
 
       await this.deps.runtime.restartApi();
-      await this.deps.reportStatus(makeReport(target, "api_applied", { level }));
+      await this.report(target, "api_applied", { level });
 
       if (diff.domainChanged && level === "L3") {
         await this.deps.runtime.reloadCaddy(target.domain);
       }
 
-      await this.deps.reportStatus(makeReport(target, "worker_draining", { level }));
+      await this.report(target, "worker_draining", { level });
       await this.deps.runtime.drainRestartWorker();
 
       await writeSidecarState(this.deps.sceneDir, {
@@ -235,20 +287,16 @@ export class ReleaseApplier {
       });
       await pruneOldReleases(this.deps.sceneDir, this.deps.keepReleases, target.version);
 
-      await this.deps.reportStatus(
-        makeReport(target, "applied", {
-          level,
-          message: cacheHit ? `Applied ${level} from local cache` : `Applied ${level}`,
-        }),
-      );
+      await this.report(target, "applied", {
+        level,
+        message: cacheHit ? `Applied ${level} from local cache` : `Applied ${level}`,
+      });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      await this.deps.reportStatus(
-        makeReport(target, "failed", {
-          message,
-          logExcerpt: message.slice(0, 1000),
-        }),
-      );
+      await this.report(target, "failed", {
+        message,
+        logExcerpt: message.slice(0, 1000),
+      });
     }
   }
 }

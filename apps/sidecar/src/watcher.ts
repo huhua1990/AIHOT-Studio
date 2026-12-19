@@ -184,6 +184,8 @@ export class SidecarWatcher {
             } else {
               await this.pollOnce();
             }
+          } else if (event.type === "scene.restart") {
+            await this.applier.restartRuntime();
           }
         }, signal);
       } catch (err) {

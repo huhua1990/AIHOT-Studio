@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { studioApi, type SceneSummary } from "../api.ts";
+import { InfoTip } from "./ui.tsx";
 
 export interface NewSceneModalProps {
   scenes: SceneSummary[];
@@ -9,6 +10,13 @@ export interface NewSceneModalProps {
   onCreated: (sceneId: string) => void;
   onNotify: (msg: string, isError?: boolean) => void;
 }
+
+const MODE_TIPS: Record<"extract" | "ai" | "template" | "clone", string> = {
+  extract: "以只读方式从本地仓库指定分支提取配置，不会改动原工作区。",
+  ai: "若已配置大模型密钥将自动智能生成；未配置时自动降级为本地骨架生成。",
+  template: "基于内置默认行业模板初始化一套完整可编辑草稿。",
+  clone: "完整复制已有场景的信源、提示词与配置，适合快速衍生新子站。",
+};
 
 export function NewSceneModal({
   scenes,
@@ -20,7 +28,9 @@ export function NewSceneModal({
 }: NewSceneModalProps) {
   const [mode, setMode] = useState<"extract" | "template" | "clone" | "ai">(initialMode);
   const [sceneId, setSceneId] = useState(initialMode === "extract" ? (initialRef === "nba" ? "nba" : "ai") : "");
-  const [domain, setDomain] = useState(initialMode === "extract" ? (initialRef === "nba" ? "nba.example.com" : "ai.example.com") : "");
+  const [domain, setDomain] = useState(
+    initialMode === "extract" ? (initialRef === "nba" ? "nba.example.com" : "ai.example.com") : "",
+  );
   const [name, setName] = useState("");
   const [subject, setSubject] = useState("");
   const [industryPrompt, setIndustryPrompt] = useState("");
@@ -63,18 +73,21 @@ export function NewSceneModal({
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h2>新建业务场景</h2>
+          <div className="title-with-tip">
+            <h2>新建场景</h2>
+            <InfoTip title="当前创建方式说明" content={MODE_TIPS[mode]} />
+          </div>
           <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
             关闭
           </button>
         </div>
 
-        <div className="segmented" style={{ gridTemplateColumns: "repeat(4, 1fr)" }}>
+        <div className="segmented">
           <button type="button" className={mode === "extract" ? "active" : ""} onClick={() => setMode("extract")}>
             分支提取
           </button>
           <button type="button" className={mode === "ai" ? "active" : ""} onClick={() => setMode("ai")}>
-            AI 生成
+            智能生成
           </button>
           <button type="button" className={mode === "template" ? "active" : ""} onClick={() => setMode("template")}>
             默认模板
@@ -93,7 +106,7 @@ export function NewSceneModal({
           {mode === "extract" && (
             <>
               <div className="field full">
-                <label>快速预设分支</label>
+                <label>快速预设</label>
                 <div className="chip-row">
                   <button
                     type="button"
@@ -104,7 +117,7 @@ export function NewSceneModal({
                       setDomain("ai.example.com");
                     }}
                   >
-                    AI 场景 (dev)
+                    AI 场景
                   </button>
                   <button
                     type="button"
@@ -115,16 +128,16 @@ export function NewSceneModal({
                       setDomain("nba.example.com");
                     }}
                   >
-                    NBA 场景 (nba)
+                    NBA 场景
                   </button>
                 </div>
               </div>
               <div className="field">
-                <label>AIHOT 本地仓库路径</label>
+                <label>本地仓库路径</label>
                 <input className="input mono" value={repoPath} onChange={(e) => setRepoPath(e.target.value)} required />
               </div>
               <div className="field">
-                <label>Git 分支 / Ref</label>
+                <label>代码分支</label>
                 <input className="input mono" value={ref} onChange={(e) => setRef(e.target.value)} required />
               </div>
             </>
@@ -133,10 +146,15 @@ export function NewSceneModal({
           {mode === "clone" && (
             <div className="field full">
               <label>源场景</label>
-              <select className="select" value={sourceSceneId} onChange={(e) => setSourceSceneId(e.target.value)} required>
+              <select
+                className="select"
+                value={sourceSceneId}
+                onChange={(e) => setSourceSceneId(e.target.value)}
+                required
+              >
                 {scenes.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.id} · {s.displayName} ({s.subject})
+                    {s.displayName}（{s.subject}）
                   </option>
                 ))}
               </select>
@@ -144,10 +162,13 @@ export function NewSceneModal({
           )}
 
           <div className="field">
-            <label>场景 ID（英文小写与短横线）</label>
+            <label>
+              场景标识
+              <InfoTip content="仅支持英文小写字母、数字与短横线，创建后作为唯一标识使用。" />
+            </label>
             <input
               className="input mono"
-              placeholder="e.g. law / finance / nba"
+              placeholder="如：law / finance / nba"
               value={sceneId}
               onChange={(e) => setSceneId(e.target.value)}
               required
@@ -157,7 +178,7 @@ export function NewSceneModal({
             <label>访问域名</label>
             <input
               className="input mono"
-              placeholder="e.g. law.example.com"
+              placeholder="如：law.example.com"
               value={domain}
               onChange={(e) => setDomain(e.target.value)}
               required
@@ -169,7 +190,7 @@ export function NewSceneModal({
               <label>行业简述与精选偏好</label>
               <textarea
                 className="textarea"
-                style={{ minHeight: 110 }}
+                style={{ minHeight: 110, fontFamily: "var(--sans)" }}
                 placeholder="例如：打造法律合规热点站，重点关注新法规正式公布、重大监管处罚与典型判决，过滤律所营销软文与课程广告。"
                 value={industryPrompt}
                 onChange={(e) => setIndustryPrompt(e.target.value)}
@@ -181,17 +202,17 @@ export function NewSceneModal({
           {mode !== "extract" && (
             <>
               <div className="field">
-                <label>站名 {mode === "clone" || mode === "ai" ? "(选填)" : ""}</label>
+                <label>站名{mode === "clone" || mode === "ai" ? "（选填）" : ""}</label>
                 <input
                   className="input"
-                  placeholder="例如：律界HOT"
+                  placeholder="例如：律界热点"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   required={mode === "template"}
                 />
               </div>
               <div className="field">
-                <label>行业词 {mode === "clone" || mode === "ai" ? "(选填)" : ""}</label>
+                <label>行业词{mode === "clone" || mode === "ai" ? "（选填）" : ""}</label>
                 <input
                   className="input"
                   placeholder="例如：法律 / 金融 / NBA"
@@ -203,14 +224,10 @@ export function NewSceneModal({
             </>
           )}
 
-          <div className="field full row-between" style={{ marginTop: 8 }}>
-            <span style={{ fontSize: 12, color: "var(--ink-muted)" }}>
-              {mode === "extract"
-                ? "使用 git archive 只读提取，不会修改原仓库工作区"
-                : mode === "ai"
-                  ? "配置 LLM_API_KEY 自动调大模型生成，未配置时自动降级本地骨架生成"
-                  : "创建后进入场景工作台即可微调与发布"}
-            </span>
+          <div className="field full row-between" style={{ marginTop: 6, justifyContent: "flex-end", gap: 10 }}>
+            <button type="button" className="btn" onClick={onClose}>
+              取消
+            </button>
             <button type="submit" className="btn btn-primary" disabled={busy}>
               {busy ? "创建中…" : "确认创建"}
             </button>
