@@ -1,0 +1,19 @@
+{
+  "name": "@aihot-studio/control-api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@aihot-studio/bundle-schema": "*",
+    "@aihot-studio/compiler": "*",
+    "@aihot-studio/extractor": "*",
+    "@aihot-studio/protocol": "*",
+    "@aihot-studio/validator": "*",
+    "@fastify/cors": "^11.0.0",
+    "@fastify/static": "^8.0.0",
+    "fastify": "^5.3.0"
+  }
+}

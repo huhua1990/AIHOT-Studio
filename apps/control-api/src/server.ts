@@ -1,0 +1,734 @@
+import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import cors from "@fastify/cors";
+import fastifyStatic from "@fastify/static";
+import Fastify, { type FastifyInstance } from "fastify";
+import {
+  loadBundleFromDir,
+  loadModuleRegistry,
+  sha256Buffer,
+  type ModuleMeta,
+  type ReleaseMeta,
+  type SceneBundle,
+} from "@aihot-studio/bundle-schema";
+import { compileBundle } from "@aihot-studio/compiler";
+import { extractFromAihotRepo } from "@aihot-studio/extractor";
+import {
+  computeReleaseDiff,
+  type DiffResult,
+  type ReleaseSnapshotMeta,
+  type ReleaseTarget,
+  type SidecarStatusReport,
+} from "@aihot-studio/protocol";
+import { validateBundle, type ValidationReport } from "@aihot-studio/validator";
+import { encryptSecret, generateSidecarToken, loadOrCreateMasterKey, maskSecret, verifyToken } from "./crypto.ts";
+import { SidecarEventBus } from "./sse.ts";
+import { FileStudioStore } from "./store/file-store.ts";
+import {
+  deserializeBundle,
+  serializeBundle,
+  type ReleaseRecord,
+  type SceneRecord,
+  type SerializedSceneBundle,
+  type StudioStore,
+} from "./store/types.ts";
+import { createDefaultBundle } from "./template.ts";
+
+const execFileAsync = promisify(execFile);
+
+export interface ControlServerOptions {
+  dataDir: string;
+  registryDir: string;
+  webDistDir?: string;
+  masterKey?: string;
+  store?: StudioStore;
+}
+
+interface CompileResult {
+  meta: ReleaseMeta;
+  tarball: Buffer;
+  bundleSha256: string;
+}
+
+async function compileToTarball(
+  bundle: SceneBundle,
+  registry: Record<string, ModuleMeta>,
+  includeTarball: boolean,
+): Promise<CompileResult> {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), "aihot-studio-rel-"));
+  const outDir = path.join(tmp, "compiled");
+  const tarPath = path.join(tmp, "bundle.tar.gz");
+  try {
+    const meta = await compileBundle(bundle, outDir, { registry });
+    if (!includeTarball) {
+      return { meta, tarball: Buffer.alloc(0), bundleSha256: "" };
+    }
+    await execFileAsync("tar", ["-czf", tarPath, "-C", outDir, "."]);
+    const tarball = await readFile(tarPath);
+    return { meta, tarball, bundleSha256: sha256Buffer(tarball) };
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+}
+
+function releaseToSnapshot(rel: ReleaseRecord): ReleaseSnapshotMeta {
+  return {
+    engineVersion: rel.engineVersion,
+    domain: rel.domain,
+    enabledModules: rel.enabledModules,
+    files: rel.files,
+  };
+}
+
+function releaseToTarget(rel: ReleaseRecord, isRollback = false): ReleaseTarget {
+  return {
+    releaseId: rel.id,
+    version: rel.version,
+    manifestHash: rel.manifestHash,
+    bundleSha256: rel.bundleSha256,
+    engineVersion: rel.engineVersion,
+    domain: rel.domain,
+    diffLevel: rel.diffLevel,
+    changedFiles: rel.changedFiles,
+    requiresNameplates: rel.requiresNameplates,
+    requiresMigrate: rel.requiresMigrate,
+    hasSourceChanges: rel.hasSourceChanges,
+    bundleUrl: `/api/sidecar/v1/releases/${rel.id}/bundle`,
+    ...(isRollback ? { isRollback: true } : {}),
+  };
+}
+
+function safeSceneView(scene: SceneRecord) {
+  return {
+    id: scene.id,
+    displayName: scene.displayName,
+    subject: scene.subject,
+    domain: scene.domain,
+    engineVersion: scene.engineVersion,
+    activeReleaseId: scene.activeReleaseId,
+    latestVersion: scene.latestVersion,
+    createdAt: scene.createdAt,
+    updatedAt: scene.updatedAt,
+    sidecarTokenHint: maskSecret(scene.sidecarToken),
+  };
+}
+
+export async function createControlServer(options: ControlServerOptions): Promise<{
+  app: FastifyInstance;
+  store: StudioStore;
+  bus: SidecarEventBus;
+}> {
+  const store = options.store ?? new FileStudioStore(options.dataDir);
+  const masterKey = await loadOrCreateMasterKey(options.dataDir, options.masterKey);
+  const bus = new SidecarEventBus();
+
+  const app = Fastify({
+    logger: false,
+    bodyLimit: 20 * 1024 * 1024, // allow rich scene bundles with brand assets
+  });
+
+  await app.register(cors, { origin: true });
+
+  app.addHook("onClose", async () => {
+    bus.closeAll();
+  });
+
+  const getRegistry = async () => loadModuleRegistry(options.registryDir);
+
+  async function computeDraftStatus(
+    scene: SceneRecord,
+    bundle: SceneBundle,
+    registry: Record<string, ModuleMeta>,
+  ): Promise<{ validation: ValidationReport; diff: DiffResult | null }> {
+    const validation = validateBundle(bundle, registry);
+    if (!validation.ok) {
+      return { validation, diff: null };
+    }
+    try {
+      const { meta } = await compileToTarball(bundle, registry, false);
+      const activeRel = scene.activeReleaseId ? await store.getRelease(scene.activeReleaseId) : null;
+      const diff = computeReleaseDiff(
+        activeRel ? releaseToSnapshot(activeRel) : null,
+        {
+          engineVersion: bundle.manifest.engineVersion,
+          domain: bundle.manifest.domain,
+          enabledModules: meta.enabledModules,
+          files: meta.files,
+        },
+      );
+      return { validation, diff };
+    } catch {
+      return { validation, diff: null };
+    }
+  }
+
+  // ── Studio API (/api/studio/v1/*) ───────────────────────────────────────────
+
+  app.get("/api/studio/v1/health", async () => ({
+    ok: true,
+    timestamp: new Date().toISOString(),
+  }));
+
+  app.get("/api/studio/v1/modules", async () => {
+    const registry = await getRegistry();
+    return {
+      modules: Object.values(registry).sort((a, b) => a.name.localeCompare(b.name)),
+    };
+  });
+
+  app.get("/api/studio/v1/scenes", async () => {
+    const [scenes, registry] = await Promise.all([store.listScenes(), getRegistry()]);
+    const items = await Promise.all(
+      scenes.map(async (scene) => {
+        const [draft, activeRelease, heartbeat] = await Promise.all([
+          store.getDraft(scene.id),
+          scene.activeReleaseId ? store.getRelease(scene.activeReleaseId) : Promise.resolve(null),
+          store.getHeartbeat(scene.id),
+        ]);
+        const enabledModules = draft ? Object.keys(draft.bundle.modules?.enabled ?? {}).sort() : [];
+        let pendingLevel: string | null = null;
+        if (draft) {
+          const { diff } = await computeDraftStatus(scene, deserializeBundle(draft.bundle), registry);
+          pendingLevel = diff?.level ?? null;
+        }
+        return {
+          ...safeSceneView(scene),
+          enabledModules,
+          draftRevision: draft?.revision ?? 0,
+          activeVersion: activeRelease?.version ?? null,
+          activeDiffLevel: activeRelease?.diffLevel ?? null,
+          pendingDiffLevel: pendingLevel,
+          sourceCount: draft?.bundle.sources?.sources?.length ?? 0,
+          promptCount: Object.keys(draft?.bundle.prompts ?? {}).length,
+          heartbeat,
+        };
+      }),
+    );
+    return { scenes: items };
+  });
+
+  app.post("/api/studio/v1/scenes", async (req, reply) => {
+    const body = (req.body ?? {}) as {
+      mode?: "template" | "extract" | "clone";
+      sceneId?: string;
+      domain?: string;
+      name?: string;
+      subject?: string;
+      engineVersion?: string;
+      repoPath?: string;
+      ref?: string;
+      sourceSceneId?: string;
+    };
+
+    const mode = body.mode ?? "template";
+    const sceneId = body.sceneId?.trim() ?? "";
+    const domain = body.domain?.trim() ?? "";
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(sceneId)) {
+      return reply.code(400).send({ error: "sceneId must match /^[a-z0-9][a-z0-9-]*$/" });
+    }
+    if (!domain) {
+      return reply.code(400).send({ error: "domain is required" });
+    }
+    const existing = await store.getScene(sceneId);
+    if (existing) {
+      return reply.code(409).send({ error: `Scene "${sceneId}" already exists` });
+    }
+
+    let bundle: SceneBundle;
+    if (mode === "template") {
+      const name = body.name?.trim() || sceneId.toUpperCase();
+      const subject = body.subject?.trim() || "行业";
+      bundle = createDefaultBundle({
+        sceneId,
+        domain,
+        name,
+        subject,
+        engineVersion: body.engineVersion?.trim() || "1.0.0",
+      });
+    } else if (mode === "extract") {
+      const repoPath = body.repoPath?.trim();
+      if (!repoPath) {
+        return reply.code(400).send({ error: "repoPath is required for extract mode" });
+      }
+      const tmp = await mkdtemp(path.join(os.tmpdir(), "aihot-studio-api-extract-"));
+      try {
+        await extractFromAihotRepo({
+          repoPath: path.resolve(repoPath),
+          ref: body.ref?.trim() || undefined,
+          sceneId,
+          domain,
+          engineVersion: body.engineVersion?.trim() || "1.0.0",
+          outDir: tmp,
+        });
+        bundle = await loadBundleFromDir(tmp);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return reply.code(400).send({ error: `Extract failed: ${msg}` });
+      } finally {
+        await rm(tmp, { recursive: true, force: true });
+      }
+    } else if (mode === "clone") {
+      const sourceId = body.sourceSceneId?.trim();
+      if (!sourceId) {
+        return reply.code(400).send({ error: "sourceSceneId is required for clone mode" });
+      }
+      const srcDraft = await store.getDraft(sourceId);
+      if (!srcDraft) {
+        return reply.code(404).send({ error: `Source scene "${sourceId}" not found` });
+      }
+      bundle = deserializeBundle(structuredClone(srcDraft.bundle));
+      bundle.manifest.sceneId = sceneId;
+      bundle.manifest.domain = domain;
+      if (body.name?.trim()) {
+        bundle.site.SITE.name = body.name.trim();
+        bundle.site.SITE.organization = { ...bundle.site.SITE.organization, name: body.name.trim() };
+      }
+      if (body.subject?.trim()) {
+        bundle.site.SITE.subject = body.subject.trim();
+      }
+      bundle.site.SITE.defaultUrl = `https://${domain}`;
+      bundle.site.SITE.mcpPrefix = sceneId.replace(/[^a-z0-9]/g, "") || "myhot";
+    } else {
+      return reply.code(400).send({ error: `Unsupported mode: ${String(mode)}` });
+    }
+
+    const now = new Date().toISOString();
+    const scene: SceneRecord = {
+      id: sceneId,
+      displayName: bundle.site.SITE.name,
+      subject: bundle.site.SITE.subject,
+      domain: bundle.manifest.domain,
+      engineVersion: bundle.manifest.engineVersion,
+      sidecarToken: generateSidecarToken(),
+      activeReleaseId: null,
+      latestVersion: 0,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    await store.saveScene(scene);
+    await store.saveDraft({
+      sceneId,
+      revision: 1,
+      bundle: serializeBundle(bundle),
+      updatedAt: now,
+    });
+
+    const registry = await getRegistry();
+    const { validation, diff } = await computeDraftStatus(scene, bundle, registry);
+    return reply.code(201).send({
+      scene: safeSceneView(scene),
+      sidecarToken: scene.sidecarToken,
+      revision: 1,
+      validation,
+      diff,
+    });
+  });
+
+  app.get("/api/studio/v1/scenes/:id", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const scene = await store.getScene(id);
+    if (!scene) return reply.code(404).send({ error: "Scene not found" });
+
+    const [draft, releases, secrets, events, heartbeat, registry] = await Promise.all([
+      store.getDraft(id),
+      store.listReleases(id),
+      store.listSecrets(id),
+      store.listDeployEvents(id, 40),
+      store.getHeartbeat(id),
+      getRegistry(),
+    ]);
+
+    const status = draft ? await computeDraftStatus(scene, deserializeBundle(draft.bundle), registry) : null;
+
+    return {
+      scene: safeSceneView(scene),
+      sidecarToken: scene.sidecarToken,
+      draft,
+      validation: status?.validation ?? null,
+      diff: status?.diff ?? null,
+      releases: releases.map(({ files: _f, ...rest }) => rest),
+      secrets: secrets.map((s) => ({
+        key: s.key,
+        maskedPreview: s.maskedPreview,
+        updatedAt: s.updatedAt,
+      })),
+      events,
+      heartbeat,
+    };
+  });
+
+  app.delete("/api/studio/v1/scenes/:id", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const scene = await store.getScene(id);
+    if (!scene) return reply.code(404).send({ error: "Scene not found" });
+    await store.deleteScene(id);
+    return { ok: true };
+  });
+
+  app.put("/api/studio/v1/scenes/:id/draft", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const scene = await store.getScene(id);
+    if (!scene) return reply.code(404).send({ error: "Scene not found" });
+    const currentDraft = await store.getDraft(id);
+    if (!currentDraft) return reply.code(404).send({ error: "Draft not found" });
+
+    const body = (req.body ?? {}) as {
+      expectedRevision?: number;
+      bundle?: SerializedSceneBundle;
+    };
+    if (typeof body.expectedRevision === "number" && body.expectedRevision !== currentDraft.revision) {
+      return reply.code(409).send({
+        error: `Draft revision conflict: expected ${body.expectedRevision}, current is ${currentDraft.revision}`,
+        currentRevision: currentDraft.revision,
+      });
+    }
+    if (!body.bundle) {
+      return reply.code(400).send({ error: "bundle is required" });
+    }
+
+    // Keep enabledModules list synced with modules.enabled keys.
+    const nextSerialized = body.bundle;
+    nextSerialized.manifest.sceneId = id;
+    nextSerialized.manifest.enabledModules = Object.keys(nextSerialized.modules?.enabled ?? {}).sort();
+
+    const now = new Date().toISOString();
+    const nextRevision = currentDraft.revision + 1;
+    await store.saveDraft({
+      sceneId: id,
+      revision: nextRevision,
+      bundle: nextSerialized,
+      updatedAt: now,
+    });
+
+    scene.displayName = nextSerialized.site?.SITE?.name ?? scene.displayName;
+    scene.subject = nextSerialized.site?.SITE?.subject ?? scene.subject;
+    scene.domain = nextSerialized.manifest?.domain ?? scene.domain;
+    scene.engineVersion = nextSerialized.manifest?.engineVersion ?? scene.engineVersion;
+    scene.updatedAt = now;
+    await store.saveScene(scene);
+
+    const registry = await getRegistry();
+    const { validation, diff } = await computeDraftStatus(scene, deserializeBundle(nextSerialized), registry);
+
+    return {
+      revision: nextRevision,
+      updatedAt: now,
+      scene: safeSceneView(scene),
+      validation,
+      diff,
+    };
+  });
+
+  app.post("/api/studio/v1/scenes/:id/validate", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const scene = await store.getScene(id);
+    if (!scene) return reply.code(404).send({ error: "Scene not found" });
+    const draft = await store.getDraft(id);
+    if (!draft) return reply.code(404).send({ error: "Draft not found" });
+
+    const registry = await getRegistry();
+    const { validation, diff } = await computeDraftStatus(scene, deserializeBundle(draft.bundle), registry);
+    return { validation, diff };
+  });
+
+  app.post("/api/studio/v1/scenes/:id/publish", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const scene = await store.getScene(id);
+    if (!scene) return reply.code(404).send({ error: "Scene not found" });
+    const draft = await store.getDraft(id);
+    if (!draft) return reply.code(404).send({ error: "Draft not found" });
+
+    const body = (req.body ?? {}) as { note?: string };
+    const registry = await getRegistry();
+    const bundle = deserializeBundle(draft.bundle);
+    bundle.manifest.enabledModules = Object.keys(bundle.modules?.enabled ?? {}).sort();
+
+    const validation = validateBundle(bundle, registry);
+    if (!validation.ok) {
+      return reply.code(422).send({
+        error: "Validation failed; fix errors before publishing",
+        validation,
+      });
+    }
+
+    const { meta, tarball, bundleSha256 } = await compileToTarball(bundle, registry, true);
+    const activeRel = scene.activeReleaseId ? await store.getRelease(scene.activeReleaseId) : null;
+    const diff = computeReleaseDiff(
+      activeRel ? releaseToSnapshot(activeRel) : null,
+      {
+        engineVersion: bundle.manifest.engineVersion,
+        domain: bundle.manifest.domain,
+        enabledModules: meta.enabledModules,
+        files: meta.files,
+      },
+    );
+
+    const version = scene.latestVersion + 1;
+    const releaseId = `rel_${id}_v${version}_${randomUUID().slice(0, 8)}`;
+    const now = new Date().toISOString();
+
+    const release: ReleaseRecord = {
+      id: releaseId,
+      sceneId: id,
+      version,
+      manifestHash: meta.manifestHash,
+      bundleSha256,
+      engineVersion: bundle.manifest.engineVersion,
+      domain: bundle.manifest.domain,
+      enabledModules: meta.enabledModules,
+      files: meta.files,
+      diffLevel: diff.level === "none" ? "L1" : diff.level,
+      changedFiles: diff.changedFiles,
+      requiresNameplates: diff.requiresNameplates,
+      requiresMigrate: diff.requiresMigrate,
+      hasSourceChanges: diff.hasSourceChanges,
+      validationSummary: { errors: validation.errors.length, warnings: validation.warnings.length },
+      validationReport: validation,
+      note: body.note?.trim() || undefined,
+      createdAt: now,
+    };
+
+    await store.saveRelease(release, tarball);
+    scene.latestVersion = version;
+    scene.activeReleaseId = releaseId;
+    scene.updatedAt = now;
+    await store.saveScene(scene);
+
+    const target = releaseToTarget(release);
+    bus.publish({
+      type: "release.published",
+      sceneId: id,
+      target,
+      timestamp: now,
+    });
+
+    const { files: _f, ...releaseSummary } = release;
+    return reply.code(201).send({
+      release: releaseSummary,
+      target,
+      scene: safeSceneView(scene),
+    });
+  });
+
+  app.post("/api/studio/v1/scenes/:id/rollback", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const scene = await store.getScene(id);
+    if (!scene) return reply.code(404).send({ error: "Scene not found" });
+
+    const body = (req.body ?? {}) as { releaseId?: string };
+    if (!body.releaseId) {
+      return reply.code(400).send({ error: "releaseId is required" });
+    }
+    const targetRel = await store.getRelease(body.releaseId);
+    if (!targetRel || targetRel.sceneId !== id) {
+      return reply.code(404).send({ error: "Release not found for scene" });
+    }
+
+    const currentRel = scene.activeReleaseId ? await store.getRelease(scene.activeReleaseId) : null;
+    const diff = computeReleaseDiff(
+      currentRel ? releaseToSnapshot(currentRel) : null,
+      releaseToSnapshot(targetRel),
+    );
+
+    const now = new Date().toISOString();
+    scene.activeReleaseId = targetRel.id;
+    scene.updatedAt = now;
+    await store.saveScene(scene);
+
+    const target: ReleaseTarget = {
+      ...releaseToTarget(targetRel, true),
+      diffLevel: diff.level === "none" ? targetRel.diffLevel : diff.level,
+      changedFiles: diff.changedFiles,
+      requiresNameplates: diff.requiresNameplates,
+      requiresMigrate: diff.requiresMigrate,
+      hasSourceChanges: diff.hasSourceChanges,
+    };
+
+    bus.publish({
+      type: "release.rollback",
+      sceneId: id,
+      target,
+      timestamp: now,
+    });
+
+    return {
+      ok: true,
+      scene: safeSceneView(scene),
+      target,
+    };
+  });
+
+  app.get("/api/studio/v1/scenes/:id/export", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const draft = await store.getDraft(id);
+    if (!draft) return reply.code(404).send({ error: "Scene draft not found" });
+    reply
+      .header("Content-Type", "application/json; charset=utf-8")
+      .header("Content-Disposition", `attachment; filename="${id}-scene-bundle.json"`);
+    return draft.bundle;
+  });
+
+  app.get("/api/studio/v1/scenes/:id/secrets", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const scene = await store.getScene(id);
+    if (!scene) return reply.code(404).send({ error: "Scene not found" });
+    const list = await store.listSecrets(id);
+    return {
+      secrets: list.map((s) => ({
+        key: s.key,
+        maskedPreview: s.maskedPreview,
+        updatedAt: s.updatedAt,
+      })),
+    };
+  });
+
+  app.put("/api/studio/v1/scenes/:id/secrets/:key", async (req, reply) => {
+    const { id, key } = req.params as { id: string; key: string };
+    const scene = await store.getScene(id);
+    if (!scene) return reply.code(404).send({ error: "Scene not found" });
+    if (!/^[A-Z][A-Z0-9_]*$/.test(key)) {
+      return reply.code(400).send({ error: "Secret key must match /^[A-Z][A-Z0-9_]*$/" });
+    }
+    const body = (req.body ?? {}) as { value?: string };
+    if (typeof body.value !== "string" || body.value.length === 0) {
+      return reply.code(400).send({ error: "value must be a non-empty string" });
+    }
+    const record = {
+      sceneId: id,
+      key,
+      encrypted: encryptSecret(body.value, masterKey),
+      maskedPreview: maskSecret(body.value),
+      updatedAt: new Date().toISOString(),
+    };
+    await store.saveSecret(record);
+    return { key: record.key, maskedPreview: record.maskedPreview, updatedAt: record.updatedAt };
+  });
+
+  app.delete("/api/studio/v1/scenes/:id/secrets/:key", async (req, reply) => {
+    const { id, key } = req.params as { id: string; key: string };
+    const deleted = await store.deleteSecret(id, key);
+    if (!deleted) return reply.code(404).send({ error: "Secret not found" });
+    return { ok: true };
+  });
+
+  // ── Sidecar Protocol API (/api/sidecar/v1/*) ────────────────────────────────
+
+  async function requireSidecarAuth(sceneId: string, authHeader: string | undefined): Promise<SceneRecord | null> {
+    if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
+    const token = authHeader.slice(7).trim();
+    const scene = await store.getScene(sceneId);
+    if (!scene) return null;
+    return verifyToken(token, scene.sidecarToken) ? scene : null;
+  }
+
+  app.get("/api/sidecar/v1/scenes/:sceneId/target", async (req, reply) => {
+    const { sceneId } = req.params as { sceneId: string };
+    const scene = await requireSidecarAuth(sceneId, req.headers.authorization);
+    if (!scene) return reply.code(401).send({ error: "Unauthorized" });
+    const target = await store.getTarget(sceneId);
+    return { sceneId, target };
+  });
+
+  app.get("/api/sidecar/v1/scenes/:sceneId/events", async (req, reply) => {
+    const { sceneId } = req.params as { sceneId: string };
+    const scene = await requireSidecarAuth(sceneId, req.headers.authorization);
+    if (!scene) return reply.code(401).send({ error: "Unauthorized" });
+
+    reply.hijack();
+    const res = reply.raw;
+    res.writeHead(200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    });
+    res.write(": connected\n\n");
+
+    const unsubscribe = bus.subscribe(sceneId, res);
+    const keepalive = setInterval(() => {
+      if (res.writableEnded || res.destroyed) return;
+      res.write(": ping\n\n");
+    }, 20_000);
+    keepalive.unref?.();
+
+    req.raw.on("close", () => {
+      clearInterval(keepalive);
+      unsubscribe();
+    });
+  });
+
+  app.get("/api/sidecar/v1/releases/:releaseId/bundle", async (req, reply) => {
+    const { releaseId } = req.params as { releaseId: string };
+    const rel = await store.getRelease(releaseId);
+    if (!rel) return reply.code(404).send({ error: "Release not found" });
+    const scene = await requireSidecarAuth(rel.sceneId, req.headers.authorization);
+    if (!scene) return reply.code(401).send({ error: "Unauthorized" });
+
+    const tarball = await store.getReleaseTarball(releaseId);
+    if (!tarball) return reply.code(404).send({ error: "Release bundle not found" });
+
+    reply
+      .header("Content-Type", "application/gzip")
+      .header("X-Release-Sha256", rel.bundleSha256)
+      .header("X-Manifest-Hash", rel.manifestHash);
+    return reply.send(tarball);
+  });
+
+  app.post("/api/sidecar/v1/scenes/:sceneId/status", async (req, reply) => {
+    const { sceneId } = req.params as { sceneId: string };
+    const scene = await requireSidecarAuth(sceneId, req.headers.authorization);
+    if (!scene) return reply.code(401).send({ error: "Unauthorized" });
+
+    const report = req.body as SidecarStatusReport;
+    if (!report || !report.releaseId || !report.phase) {
+      return reply.code(400).send({ error: "Invalid status report" });
+    }
+
+    const now = report.timestamp || new Date().toISOString();
+    await store.appendDeployEvent({
+      id: `evt_${randomUUID().slice(0, 12)}`,
+      sceneId,
+      releaseId: report.releaseId,
+      version: report.version,
+      phase: report.phase,
+      level: report.level,
+      message: report.message,
+      logExcerpt: report.logExcerpt,
+      timestamp: now,
+    });
+    await store.saveHeartbeat({
+      sceneId,
+      appliedReleaseId: report.releaseId,
+      appliedVersion: report.version,
+      appliedManifestHash: report.manifestHash,
+      phase: report.phase,
+      message: report.message,
+      lastSeenAt: now,
+    });
+
+    return { ok: true };
+  });
+
+  // ── Optional static SPA serving for built control-web ──────────────────────
+  if (options.webDistDir && existsSync(options.webDistDir)) {
+    await app.register(fastifyStatic, {
+      root: path.resolve(options.webDistDir),
+      prefix: "/",
+    });
+    app.setNotFoundHandler((req, reply) => {
+      if (req.url.startsWith("/api/")) {
+        reply.code(404).send({ error: "API route not found" });
+        return;
+      }
+      reply.sendFile("index.html");
+    });
+  }
+
+  return { app, store, bus };
+}

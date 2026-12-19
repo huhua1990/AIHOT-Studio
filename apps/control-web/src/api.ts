@@ -1,0 +1,255 @@
+export type DiffLevel = "none" | "L1" | "L2" | "L3";
+
+export interface ValidationIssue {
+  level: "error" | "warning";
+  code: string;
+  file: string;
+  message: string;
+}
+
+export interface ValidationReport {
+  ok: boolean;
+  errors: ValidationIssue[];
+  warnings: ValidationIssue[];
+}
+
+export interface DiffResult {
+  level: DiffLevel;
+  changedFiles: string[];
+  requiresNameplates: boolean;
+  requiresMigrate: boolean;
+  hasSourceChanges: boolean;
+  domainChanged: boolean;
+}
+
+export interface ModuleMeta {
+  name: string;
+  packageName: string;
+  version: string;
+  displayName: string;
+  description: string;
+  engineCompat: string;
+  envKeys: string[];
+  configSchema: {
+    type: "object";
+    properties?: Record<
+      string,
+      { type: "string" | "number" | "boolean" | "object" | "array"; description?: string; default?: unknown; format?: string }
+    >;
+    required?: string[];
+  };
+}
+
+export interface HeartbeatRecord {
+  sceneId: string;
+  appliedReleaseId: string;
+  appliedVersion: number;
+  appliedManifestHash: string;
+  phase: string;
+  message?: string;
+  lastSeenAt: string;
+}
+
+export interface DeployEventRecord {
+  id: string;
+  sceneId: string;
+  releaseId: string;
+  version: number;
+  phase: string;
+  level?: DiffLevel;
+  message?: string;
+  logExcerpt?: string;
+  timestamp: string;
+}
+
+export interface ReleaseSummary {
+  id: string;
+  sceneId: string;
+  version: number;
+  manifestHash: string;
+  bundleSha256: string;
+  engineVersion: string;
+  domain: string;
+  enabledModules: string[];
+  diffLevel: DiffLevel;
+  changedFiles: string[];
+  requiresNameplates: boolean;
+  requiresMigrate: boolean;
+  hasSourceChanges: boolean;
+  validationSummary: { errors: number; warnings: number };
+  note?: string;
+  createdAt: string;
+}
+
+export interface SceneSummary {
+  id: string;
+  displayName: string;
+  subject: string;
+  domain: string;
+  engineVersion: string;
+  activeReleaseId: string | null;
+  latestVersion: number;
+  sidecarTokenHint: string;
+  enabledModules: string[];
+  draftRevision: number;
+  activeVersion: number | null;
+  activeDiffLevel: DiffLevel | null;
+  pendingDiffLevel: DiffLevel | null;
+  sourceCount: number;
+  promptCount: number;
+  heartbeat: HeartbeatRecord | null;
+  updatedAt: string;
+}
+
+export interface SourceDef {
+  id: string;
+  name: string;
+  kind: string;
+  config: Record<string, unknown>;
+  tier: string;
+  owner_entity_id?: string | null;
+  participation_mode: string;
+  interval_minutes?: number;
+  tags?: string[];
+  site_fulltext?: boolean;
+  syndicate_fulltext?: boolean;
+  enabled?: boolean;
+}
+
+export interface SerializedSceneBundle {
+  manifest: {
+    sceneId: string;
+    domain: string;
+    engineVersion: string;
+    enabledModules: string[];
+    sourceRef?: string;
+  };
+  site: {
+    EDITION_TIMES: { daily: string; weekly: string; monthly: string };
+    SITE: Record<string, unknown> & {
+      name: string;
+      subject: string;
+      homeTitle: string;
+      description: string;
+      tagline: string;
+      mcpPrefix: string;
+      crawlerName: string;
+    };
+    NAV: { hidden: Array<"/hot" | "/topics"> };
+    ITEM_COPY: { reasonLabel: string; showScore: boolean };
+    SOURCE_DEFAULTS: { siteFulltext: boolean };
+    PUBLIC_CATEGORIES: { merge: Record<string, string>; feedLabels: Record<string, string> };
+    [key: string]: unknown;
+  };
+  models: { PRESETS: Record<string, unknown>; DEFAULTS: Record<string, string> };
+  changelog: Record<string, unknown>;
+  taxonomy: Record<string, unknown>;
+  english: Record<string, unknown>;
+  topics: Record<string, unknown>;
+  sources: { $comment?: string; sources: SourceDef[] };
+  selection: {
+    thresholds: Record<string, number>;
+    classes: Record<string, { label: string; threshold: number }>;
+    understandFloor: number;
+    browseFloor: number;
+  };
+  wording: { rules: Array<{ pattern: { source: string; flags: string }; instruction: string }> };
+  modules: { enabled: Record<string, Record<string, unknown>> };
+  prompts: Record<string, string>;
+  pages: Record<string, string>;
+  publicFiles: Record<string, string>;
+  brandFiles: Record<string, string>;
+}
+
+export interface SecretSummary {
+  key: string;
+  maskedPreview: string;
+  updatedAt: string;
+}
+
+export interface SceneDetailResponse {
+  scene: {
+    id: string;
+    displayName: string;
+    subject: string;
+    domain: string;
+    engineVersion: string;
+    activeReleaseId: string | null;
+    latestVersion: number;
+    sidecarTokenHint: string;
+    createdAt: string;
+    updatedAt: string;
+  };
+  sidecarToken: string;
+  draft: {
+    sceneId: string;
+    revision: number;
+    bundle: SerializedSceneBundle;
+    updatedAt: string;
+  };
+  validation: ValidationReport | null;
+  diff: DiffResult | null;
+  releases: ReleaseSummary[];
+  secrets: SecretSummary[];
+  events: DeployEventRecord[];
+  heartbeat: HeartbeatRecord | null;
+}
+
+async function reqJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      ...(init?.body ? { "Content-Type": "application/json" } : {}),
+      ...init?.headers,
+    },
+  });
+  const text = await res.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!res.ok) {
+    throw new Error(data?.error || `HTTP ${res.status}`);
+  }
+  return data as T;
+}
+
+export const studioApi = {
+  listModules: () => reqJson<{ modules: ModuleMeta[] }>("/api/studio/v1/modules"),
+  listScenes: () => reqJson<{ scenes: SceneSummary[] }>("/api/studio/v1/scenes"),
+  getScene: (id: string) => reqJson<SceneDetailResponse>(`/api/studio/v1/scenes/${encodeURIComponent(id)}`),
+  createScene: (payload: Record<string, unknown>) =>
+    reqJson<{ scene: { id: string } }>("/api/studio/v1/scenes", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteScene: (id: string) =>
+    reqJson<{ ok: boolean }>(`/api/studio/v1/scenes/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  saveDraft: (id: string, expectedRevision: number, bundle: SerializedSceneBundle) =>
+    reqJson<{
+      revision: number;
+      updatedAt: string;
+      validation: ValidationReport | null;
+      diff: DiffResult | null;
+    }>(`/api/studio/v1/scenes/${encodeURIComponent(id)}/draft`, {
+      method: "PUT",
+      body: JSON.stringify({ expectedRevision, bundle }),
+    }),
+  publish: (id: string, note?: string) =>
+    reqJson<{ release: ReleaseSummary }>(`/api/studio/v1/scenes/${encodeURIComponent(id)}/publish`, {
+      method: "POST",
+      body: JSON.stringify({ note }),
+    }),
+  rollback: (id: string, releaseId: string) =>
+    reqJson<{ ok: boolean }>(`/api/studio/v1/scenes/${encodeURIComponent(id)}/rollback`, {
+      method: "POST",
+      body: JSON.stringify({ releaseId }),
+    }),
+  putSecret: (id: string, key: string, value: string) =>
+    reqJson<SecretSummary>(`/api/studio/v1/scenes/${encodeURIComponent(id)}/secrets/${encodeURIComponent(key)}`, {
+      method: "PUT",
+      body: JSON.stringify({ value }),
+    }),
+  deleteSecret: (id: string, key: string) =>
+    reqJson<{ ok: boolean }>(`/api/studio/v1/scenes/${encodeURIComponent(id)}/secrets/${encodeURIComponent(key)}`, {
+      method: "DELETE",
+    }),
+  exportUrl: (id: string) => `/api/studio/v1/scenes/${encodeURIComponent(id)}/export`,
+};

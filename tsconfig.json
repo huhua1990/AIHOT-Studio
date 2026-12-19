@@ -2,7 +2,8 @@
   "extends": "./tsconfig.base.json",
   "include": [
     "packages/*/src/**/*.ts",
-    "apps/*/src/**/*.ts",
+    "apps/sidecar/src/**/*.ts",
+    "apps/control-api/src/**/*.ts",
     "scripts/**/*.ts",
     "tests/**/*.ts"
   ]
