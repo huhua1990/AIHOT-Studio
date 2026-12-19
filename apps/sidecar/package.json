@@ -1,0 +1,13 @@
+{
+  "name": "@aihot-studio/sidecar",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@aihot-studio/bundle-schema": "*",
+    "@aihot-studio/protocol": "*"
+  }
+}

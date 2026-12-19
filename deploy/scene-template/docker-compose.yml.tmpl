@@ -1,4 +1,4 @@
-# Render placeholders: {{SCENE_ID}}, {{ENGINE_VERSION}}, {{SITE_URL}}, {{DB_NAME}}, {{DB_USER}}
+# Render placeholders: {{SCENE_ID}}, {{ENGINE_VERSION}}, {{SITE_URL}}, {{DB_NAME}}, {{DB_USER}}, {{CONTROL_PLANE_URL}}, {{SIDECAR_IMAGE}}
 name: scene-{{SCENE_ID}}
 
 x-app: &app
@@ -55,6 +55,27 @@ services:
       setup:
         condition: service_completed_successfully
 
+  # Optional sidecar agent managing atomic release updates, L1 source sync, and graceful restarts.
+  sidecar:
+    image: {{SIDECAR_IMAGE}}
+    restart: unless-stopped
+    environment:
+      SCENE_ID: {{SCENE_ID}}
+      CONTROL_PLANE_URL: {{CONTROL_PLANE_URL}}
+      SIDECAR_TOKEN: ${SIDECAR_TOKEN:?set SIDECAR_TOKEN}
+      SCENE_DIR: /scene
+      COMPOSE_FILE: /scene/docker-compose.yml
+      POLL_INTERVAL_MS: ${POLL_INTERVAL_MS:-30000}
+      KEEP_RELEASES: ${KEEP_RELEASES:-5}
+      CADDY_CONTAINER: ${CADDY_CONTAINER:-aihot-caddy-caddy-1}
+      DATABASE_URL: postgres://${DB_USER}:${DB_PASSWORD}@postgres:5432/${DB_NAME}
+    volumes:
+      - .:/scene
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - aihot-db
+      - aihot-control
+
 networks:
   aihot-db:
     external: true
@@ -62,3 +83,6 @@ networks:
   aihot-edge:
     external: true
     name: aihot-edge
+  aihot-control:
+    external: true
+    name: aihot-control
