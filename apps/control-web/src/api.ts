@@ -246,6 +246,46 @@ export interface PromptTestResult {
   model?: string;
 }
 
+export interface SceneCockpitMetrics {
+  sceneId: string;
+  available: boolean;
+  error?: string;
+  articlesTotal: number;
+  articles24h: number;
+  selectedTotal: number;
+  selected24h: number;
+  storiesTotal: number;
+  enabledSources: number;
+  failingSources: number;
+  latestDailyKey: string | null;
+  latestDailyAt: string | null;
+  llmCalls24h: number;
+  llmCost24h: number;
+  llmCurrency: string;
+}
+
+export interface CockpitTotals {
+  sceneCount: number;
+  onlineScenes: number;
+  articlesTotal: number;
+  articles24h: number;
+  selectedTotal: number;
+  selected24h: number;
+  selectRate24h: number;
+  storiesTotal: number;
+  enabledSources: number;
+  failingSources: number;
+  llmCalls24h: number;
+  llmCost24h: number;
+  llmCurrency: string;
+}
+
+export interface CockpitReport {
+  generatedAt: string;
+  totals: CockpitTotals;
+  scenes: SceneCockpitMetrics[];
+}
+
 export interface SceneLogsResponse {
   mode: string;
   role: "api" | "worker";
@@ -346,6 +386,7 @@ async function reqJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const studioApi = {
+  getCockpit: () => reqJson<CockpitReport>("/api/studio/v1/cockpit"),
   listModules: () => reqJson<{ modules: ModuleMeta[] }>("/api/studio/v1/modules"),
   listBlueprints: () => reqJson<{ blueprints: BlueprintMeta[] }>("/api/studio/v1/blueprints"),
   listScenes: () => reqJson<{ scenes: SceneSummary[] }>("/api/studio/v1/scenes"),

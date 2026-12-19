@@ -34,9 +34,10 @@ import {
 } from "@aihot-studio/protocol";
 import { validateBundle, type ValidationReport } from "@aihot-studio/validator";
 import { createBundleFromBlueprint, listBlueprints } from "./blueprints.ts";
+import { aggregateCockpitTotals, collectSceneMetrics } from "./cockpit.ts";
 import { encryptSecret, generateSidecarToken, loadOrCreateMasterKey, maskSecret, verifyToken } from "./crypto.ts";
 import { runPromptTest } from "./prompt-playground.ts";
-import { allocateScenePort, LocalRuntimeSupervisor } from "./runtime-supervisor.ts";
+import { allocateScenePort, buildSceneDatabaseUrl, deriveSceneDbName, LocalRuntimeSupervisor } from "./runtime-supervisor.ts";
 import { checkSourcesHealth } from "./source-health.ts";
 import { SidecarEventBus } from "./sse.ts";
 import { FileStudioStore } from "./store/file-store.ts";
@@ -275,6 +276,31 @@ export async function createControlServer(options: ControlServerOptions): Promis
     ok: true,
     timestamp: new Date().toISOString(),
   }));
+
+  app.get("/api/studio/v1/cockpit", async () => {
+    const [scenes, hosts] = await Promise.all([store.listScenes(), store.listHosts()]);
+    const defaultHost = hosts.find((h) => h.id === "local") ?? hosts[0];
+
+    const entries = await Promise.all(
+      scenes.map(async (scene) => {
+        const host = hosts.find((h) => h.id === scene.hostId) ?? defaultHost;
+        const hb = await store.getHeartbeat(scene.id);
+        const dbUrl = host?.pgAdminUrl?.trim()
+          ? buildSceneDatabaseUrl(host.pgAdminUrl.trim(), deriveSceneDbName(scene.id))
+          : null;
+        const metrics = await collectSceneMetrics(scene.id, dbUrl, host?.pgContainer);
+        return { metrics, online: hb?.phase === "applied" };
+      }),
+    );
+
+    const sceneMetrics = entries.map((e) => e.metrics);
+    const onlineScenes = entries.filter((e) => e.online).length;
+    return {
+      generatedAt: new Date().toISOString(),
+      totals: aggregateCockpitTotals(sceneMetrics, onlineScenes),
+      scenes: sceneMetrics,
+    };
+  });
 
   app.get("/api/studio/v1/modules", async () => {
     const registry = await getRegistry();

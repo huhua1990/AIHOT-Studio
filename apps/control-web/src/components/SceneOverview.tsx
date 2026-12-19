@@ -79,7 +79,7 @@ export function SceneOverview({
     <div className="page-wrap">
       <header className="page-head">
         <div className="page-head-title">
-          <h1>场景</h1>
+          <h1>场景工坊</h1>
           <InfoTip
             title="多场景统一编排"
             content={

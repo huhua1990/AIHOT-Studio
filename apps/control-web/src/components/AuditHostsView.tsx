@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   studioApi,
+  type CockpitReport,
   type CompatibilityAuditReport,
   type HostConfig,
   type SceneLogsResponse,
@@ -66,6 +67,9 @@ export function AuditHostsView({ scenes, onRefresh, onOpenScene, onNotify }: Aud
   const [auditing, setAuditing] = useState(false);
   const [auditReport, setAuditReport] = useState<CompatibilityAuditReport | null>(null);
 
+  // Cockpit metrics state
+  const [cockpit, setCockpit] = useState<CockpitReport | null>(null);
+
   // Host form state
   const [hosts, setHosts] = useState<HostConfig[]>([]);
   const [hostModalOpen, setHostModalOpen] = useState(false);
@@ -93,9 +97,25 @@ export function AuditHostsView({ scenes, onRefresh, onOpenScene, onNotify }: Aud
     }
   }, [onNotify]);
 
+  const loadCockpit = useCallback(async () => {
+    try {
+      const res = await studioApi.getCockpit();
+      setCockpit(res);
+    } catch {
+      // Keep UI functional even if DB telemetry is unavailable.
+    }
+  }, []);
+
   useEffect(() => {
     void loadHosts();
-  }, [loadHosts]);
+    void loadCockpit();
+  }, [loadHosts, loadCockpit]);
+
+  const metricsMap = useMemo(() => {
+    const map = new Map<string, CockpitReport["scenes"][number]>();
+    for (const m of cockpit?.scenes ?? []) map.set(m.sceneId, m);
+    return map;
+  }, [cockpit]);
 
   const loadLogs = useCallback(
     async (sceneId: string, role: "api" | "worker") => {
@@ -302,7 +322,7 @@ export function AuditHostsView({ scenes, onRefresh, onOpenScene, onNotify }: Aud
     <div className="page-wrap">
       <header className="page-head">
         <div className="page-head-title">
-          <h1>运维</h1>
+          <h1>驾驶舱</h1>
           <InfoTip
             title="双模运维中心"
             content="统一纳管「本机进程（无 Docker）」与「Docker 容器」两种运行方式：上方直接查看并运维所有运行场景，下方维护宿主机节点与发版前兼容性巡检。"
@@ -337,6 +357,40 @@ export function AuditHostsView({ scenes, onRefresh, onOpenScene, onNotify }: Aud
       </header>
 
       <div className="section-stack">
+        {/* 0. 多场景运营驾驶舱 */}
+        {cockpit && (
+          <div className="cockpit-grid">
+            <div className="cockpit-card">
+              <span className="cockpit-label">24 小时抓取量</span>
+              <span className="cockpit-value">{cockpit.totals.articles24h}</span>
+              <span className="cockpit-sub">累计文章 {cockpit.totals.articlesTotal} · 事件 {cockpit.totals.storiesTotal}</span>
+            </div>
+            <div className="cockpit-card accent-emerald">
+              <span className="cockpit-label">24 小时精选通过率</span>
+              <span className="cockpit-value">{cockpit.totals.selectRate24h}%</span>
+              <span className="cockpit-sub">
+                24h 精选 {cockpit.totals.selected24h} 条 · 累计 {cockpit.totals.selectedTotal} 条
+              </span>
+            </div>
+            <div className="cockpit-card accent-amber">
+              <span className="cockpit-label">24 小时模型调用</span>
+              <span className="cockpit-value">{cockpit.totals.llmCalls24h}</span>
+              <span className="cockpit-sub">
+                费用 {cockpit.totals.llmCurrency} {cockpit.totals.llmCost24h.toFixed(4)}
+              </span>
+            </div>
+            <div className={`cockpit-card ${cockpit.totals.failingSources > 0 ? "accent-vermilion" : "accent-emerald"}`}>
+              <span className="cockpit-label">场景在线与信源健康</span>
+              <span className="cockpit-value">
+                {cockpit.totals.onlineScenes}/{cockpit.totals.sceneCount}
+              </span>
+              <span className="cockpit-sub">
+                启用信源 {cockpit.totals.enabledSources} · 异常 {cockpit.totals.failingSources}
+              </span>
+            </div>
+          </div>
+        )}
+
         {/* 1. 运行场景（置顶核心运维视图） */}
         <div className="card">
           <div className="card-header">
@@ -350,7 +404,8 @@ export function AuditHostsView({ scenes, onRefresh, onOpenScene, onNotify }: Aud
               onClick={() => {
                 void onRefresh();
                 void loadHosts();
-                onNotify("已刷新运行状态");
+                void loadCockpit();
+                onNotify("已刷新运行状态与运营指标");
               }}
             >
               刷新状态
@@ -390,16 +445,18 @@ export function AuditHostsView({ scenes, onRefresh, onOpenScene, onNotify }: Aud
                         )}
                       </td>
                       <td>
-                        <span className={`badge ${st.className}`}>
-                          <span className="dot" />
-                          {st.label}
-                        </span>
-                        <div className="mono" style={{ fontSize: 11.5, color: "var(--ink-muted)", marginTop: 3 }}>
-                          {hb?.appliedVersion
-                            ? `v${hb.appliedVersion}`
-                            : scene.activeVersion
-                              ? `v${scene.activeVersion}`
-                              : "未发布"}
+                        <div className="status-cell">
+                          <span className={`badge ${st.className}`}>
+                            <span className="dot" />
+                            {st.label}
+                          </span>
+                          <span className="mono" style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
+                            {hb?.appliedVersion
+                              ? `v${hb.appliedVersion}`
+                              : scene.activeVersion
+                                ? `v${scene.activeVersion}`
+                                : "未发布"}
+                          </span>
                         </div>
                       </td>
                       <td style={{ fontSize: 12.5 }}>
@@ -443,6 +500,18 @@ export function AuditHostsView({ scenes, onRefresh, onOpenScene, onNotify }: Aud
                                 {hb.sceneDir}
                               </span>
                             )}
+                            {(() => {
+                              const m = metricsMap.get(scene.id);
+                              if (!m || !m.available) return null;
+                              const rate = m.articles24h > 0 ? ((m.selected24h / m.articles24h) * 100).toFixed(1) : "0.0";
+                              return (
+                                <span style={{ fontSize: 11, color: "var(--ink-soft)" }}>
+                                  24h 抓取 <strong>{m.articles24h}</strong> · 精选 <strong>{m.selected24h}</strong> ({rate}%) · 调用{" "}
+                                  <strong>{m.llmCalls24h}</strong>
+                                  {m.latestDailyKey ? ` · 日报 ${m.latestDailyKey}` : ""}
+                                </span>
+                              );
+                            })()}
                           </div>
                         ) : (
                           <div>
@@ -457,47 +526,57 @@ export function AuditHostsView({ scenes, onRefresh, onOpenScene, onNotify }: Aud
                         {formatTime(hb?.lastSeenAt)}
                       </td>
                       <td>
-                        <div className="chip-row">
-                          {hb?.phase === "applied" ? (
-                            <>
+                        <div className="ops-actions-stack">
+                          <div className="ops-actions-row">
+                            {hb?.phase === "applied" ? (
+                              <>
+                                {openUrl && (
+                                  <a
+                                    href={openUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="btn btn-sm"
+                                    style={{ textDecoration: "none" }}
+                                  >
+                                    打开站点
+                                  </a>
+                                )}
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  disabled={busySceneId === scene.id}
+                                  onClick={() => void handleStop(scene)}
+                                >
+                                  {busySceneId === scene.id ? "停止中…" : "停止"}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  disabled={busySceneId === scene.id}
+                                  onClick={() => void handleRestart(scene)}
+                                >
+                                  重启
+                                </button>
+                              </>
+                            ) : (
                               <button
                                 type="button"
-                                className="btn btn-sm"
+                                className="btn btn-primary btn-sm"
                                 disabled={busySceneId === scene.id}
-                                onClick={() => void handleStop(scene)}
+                                onClick={() => void handleStart(scene)}
                               >
-                                {busySceneId === scene.id ? "停止中…" : "停止"}
+                                {busySceneId === scene.id ? "启动中…" : "启动"}
                               </button>
-                              {openUrl && (
-                                <a href={openUrl} target="_blank" rel="noreferrer" className="btn btn-sm" style={{ textDecoration: "none" }}>
-                                  打开站点
-                                </a>
-                              )}
-                              <button
-                                type="button"
-                                className="btn btn-sm"
-                                disabled={busySceneId === scene.id}
-                                onClick={() => void handleRestart(scene)}
-                              >
-                                重启
-                              </button>
-                            </>
-                          ) : (
-                            <button
-                              type="button"
-                              className="btn btn-primary btn-sm"
-                              disabled={busySceneId === scene.id}
-                              onClick={() => void handleStart(scene)}
-                            >
-                              {busySceneId === scene.id ? "启动中…" : "启动"}
+                            )}
+                          </div>
+                          <div className="ops-actions-row">
+                            <button type="button" className="btn btn-sm" onClick={() => openLogsModal(scene)}>
+                              日志
                             </button>
-                          )}
-                          <button type="button" className="btn btn-sm" onClick={() => openLogsModal(scene)}>
-                            日志
-                          </button>
-                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => onOpenScene(scene.id)}>
-                            配置
-                          </button>
+                            <button type="button" className="btn btn-sm" onClick={() => onOpenScene(scene.id)}>
+                              配置
+                            </button>
+                          </div>
                         </div>
                       </td>
                     </tr>

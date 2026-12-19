@@ -77,21 +77,21 @@ export function App() {
               void refresh();
             }}
           >
-            场景
+            场景工坊
           </button>
           <button
             type="button"
             className={`nav-pill ${view === "modules" ? "active" : ""}`}
             onClick={() => setView("modules")}
           >
-            模块
+            插件库
           </button>
           <button
             type="button"
             className={`nav-pill ${view === "audit" ? "active" : ""}`}
             onClick={() => setView("audit")}
           >
-            运维
+            驾驶舱
           </button>
         </nav>
 
