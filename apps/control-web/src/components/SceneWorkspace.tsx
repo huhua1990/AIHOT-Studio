@@ -197,7 +197,9 @@ export function SceneWorkspace({ sceneId, initialTab, modules, onBack, onNotify 
           {tab === "site" && <SiteBrandTab bundle={bundle} onChange={handleBundleChange} />}
           {tab === "sources" && <SourcesTab bundle={bundle} onChange={handleBundleChange} />}
           {tab === "prompts" && <PromptsTab bundle={bundle} onChange={handleBundleChange} />}
-          {tab === "editorial" && <EditorialTab bundle={bundle} onChange={handleBundleChange} />}
+          {tab === "editorial" && (
+            <EditorialTab sceneId={sceneId} bundle={bundle} onChange={handleBundleChange} onNotify={onNotify} />
+          )}
           {tab === "modules" && (
             <ModulesSecretsTab
               sceneId={sceneId}

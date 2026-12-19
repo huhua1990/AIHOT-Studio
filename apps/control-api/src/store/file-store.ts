@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import type { HostConfig } from "@aihot-studio/orchestrator";
 import type { ReleaseTarget } from "@aihot-studio/protocol";
 import type {
   DeployEventRecord,
@@ -159,6 +160,42 @@ export class FileStudioStore implements StudioStore {
 
   async getHeartbeat(sceneId: string): Promise<HeartbeatRecord | null> {
     return readJsonIfExists<HeartbeatRecord>(path.join(this.sceneDir(sceneId), "heartbeat.json"));
+  }
+
+  private hostsFile(): string {
+    return path.join(this.root, "hosts.json");
+  }
+
+  async listHosts(): Promise<HostConfig[]> {
+    const list = await readJsonIfExists<HostConfig[]>(this.hostsFile());
+    if (list && list.length > 0) return list;
+    const defaultLocal: HostConfig = {
+      id: "local",
+      label: "本机 Docker",
+      kind: "local",
+      scenesRoot: "/srv/aihot-platform/scenes",
+      caddyContainer: "aihot-caddy-caddy-1",
+      createdAt: new Date().toISOString(),
+    };
+    await writeJsonAtomic(this.hostsFile(), [defaultLocal]);
+    return [defaultLocal];
+  }
+
+  async saveHost(host: HostConfig): Promise<void> {
+    const list = await this.listHosts();
+    const idx = list.findIndex((h) => h.id === host.id);
+    if (idx >= 0) list[idx] = host;
+    else list.push(host);
+    await writeJsonAtomic(this.hostsFile(), list);
+  }
+
+  async deleteHost(hostId: string): Promise<boolean> {
+    if (hostId === "local") return false;
+    const list = await this.listHosts();
+    const next = list.filter((h) => h.id !== hostId);
+    if (next.length === list.length) return false;
+    await writeJsonAtomic(this.hostsFile(), next);
+    return true;
   }
 
   async getTarget(sceneId: string): Promise<ReleaseTarget | null> {

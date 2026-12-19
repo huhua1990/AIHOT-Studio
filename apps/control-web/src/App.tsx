@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { studioApi, type ModuleMeta, type SceneSummary } from "./api.ts";
+import { AuditHostsView } from "./components/AuditHostsView.tsx";
 import { ModuleCatalog } from "./components/ModuleCatalog.tsx";
 import { NewSceneModal } from "./components/NewSceneModal.tsx";
 import { SceneOverview } from "./components/SceneOverview.tsx";
 import { SceneWorkspace } from "./components/SceneWorkspace.tsx";
 
 export function App() {
-  const [view, setView] = useState<"scenes" | "modules" | "workspace">("scenes");
+  const [view, setView] = useState<"scenes" | "modules" | "audit" | "workspace">("scenes");
   const [scenes, setScenes] = useState<SceneSummary[]>([]);
   const [modules, setModules] = useState<ModuleMeta[]>([]);
   const [loading, setLoading] = useState(true);
@@ -82,6 +83,13 @@ export function App() {
           >
             公共模块库
           </button>
+          <button
+            type="button"
+            className={`nav-pill ${view === "audit" ? "active" : ""}`}
+            onClick={() => setView("audit")}
+          >
+            巡检与宿主机
+          </button>
         </nav>
 
         <button
@@ -103,6 +111,8 @@ export function App() {
       )}
 
       {view === "modules" && <ModuleCatalog modules={modules} />}
+
+      {view === "audit" && <AuditHostsView onNotify={notify} />}
 
       {view === "workspace" && activeSceneId && (
         <SceneWorkspace

@@ -10,6 +10,7 @@
     "@aihot-studio/bundle-schema": "*",
     "@aihot-studio/compiler": "*",
     "@aihot-studio/extractor": "*",
+    "@aihot-studio/orchestrator": "*",
     "@aihot-studio/protocol": "*",
     "@aihot-studio/validator": "*",
     "@fastify/cors": "^11.0.0",

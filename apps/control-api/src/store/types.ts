@@ -1,4 +1,5 @@
 import type { SceneBundle } from "@aihot-studio/bundle-schema";
+import type { HostConfig } from "@aihot-studio/orchestrator";
 import type { DiffLevel, ReleaseTarget, SidecarPhase } from "@aihot-studio/protocol";
 import type { ValidationReport } from "@aihot-studio/validator";
 import type { EncryptedValue } from "../crypto.ts";
@@ -82,6 +83,7 @@ export interface SceneRecord {
   subject: string;
   domain: string;
   engineVersion: string;
+  hostId?: string;
   sidecarToken: string;
   activeReleaseId: string | null;
   latestVersion: number;
@@ -173,4 +175,8 @@ export interface StudioStore {
   getHeartbeat(sceneId: string): Promise<HeartbeatRecord | null>;
 
   getTarget(sceneId: string): Promise<ReleaseTarget | null>;
+
+  listHosts(): Promise<HostConfig[]>;
+  saveHost(host: HostConfig): Promise<void>;
+  deleteHost(hostId: string): Promise<boolean>;
 }

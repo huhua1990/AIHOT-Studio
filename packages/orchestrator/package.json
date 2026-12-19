@@ -1,0 +1,14 @@
+{
+  "name": "@aihot-studio/orchestrator",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@aihot-studio/bundle-schema": "*",
+    "@aihot-studio/compiler": "*",
+    "@aihot-studio/validator": "*"
+  }
+}

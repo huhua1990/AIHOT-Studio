@@ -19,6 +19,13 @@ import {
 import { compileBundle } from "@aihot-studio/compiler";
 import { extractFromAihotRepo } from "@aihot-studio/extractor";
 import {
+  evaluateSelectionThresholds,
+  generateSceneBundleWithAi,
+  parseGoldJsonl,
+  runCompatibilityAudit,
+  type HostConfig,
+} from "@aihot-studio/orchestrator";
+import {
   computeReleaseDiff,
   type DiffResult,
   type ReleaseSnapshotMeta,
@@ -214,7 +221,7 @@ export async function createControlServer(options: ControlServerOptions): Promis
 
   app.post("/api/studio/v1/scenes", async (req, reply) => {
     const body = (req.body ?? {}) as {
-      mode?: "template" | "extract" | "clone";
+      mode?: "template" | "extract" | "clone" | "ai";
       sceneId?: string;
       domain?: string;
       name?: string;
@@ -223,6 +230,10 @@ export async function createControlServer(options: ControlServerOptions): Promis
       repoPath?: string;
       ref?: string;
       sourceSceneId?: string;
+      industryPrompt?: string;
+      llmBaseUrl?: string;
+      llmModel?: string;
+      hostId?: string;
     };
 
     const mode = body.mode ?? "template";
@@ -240,6 +251,7 @@ export async function createControlServer(options: ControlServerOptions): Promis
     }
 
     let bundle: SceneBundle;
+    let generationMeta: { mode: "llm" | "heuristic"; summary: string } | undefined;
     if (mode === "template") {
       const name = body.name?.trim() || sceneId.toUpperCase();
       const subject = body.subject?.trim() || "行业";
@@ -293,6 +305,30 @@ export async function createControlServer(options: ControlServerOptions): Promis
       }
       bundle.site.SITE.defaultUrl = `https://${domain}`;
       bundle.site.SITE.mcpPrefix = sceneId.replace(/[^a-z0-9]/g, "") || "myhot";
+    } else if (mode === "ai") {
+      const industryPrompt = body.industryPrompt?.trim();
+      if (!industryPrompt) {
+        return reply.code(400).send({ error: "industryPrompt is required for ai mode" });
+      }
+      const apiKey = process.env.LLM_API_KEY?.trim();
+      const baseUrl = body.llmBaseUrl?.trim() || process.env.LLM_BASE_URL?.trim();
+      const model = body.llmModel?.trim() || process.env.LLM_MODEL?.trim();
+      try {
+        const gen = await generateSceneBundleWithAi({
+          sceneId,
+          domain,
+          industryPrompt,
+          name: body.name?.trim(),
+          subject: body.subject?.trim(),
+          engineVersion: body.engineVersion?.trim() || "1.0.0",
+          llm: apiKey && baseUrl && model ? { apiKey, baseUrl, model } : null,
+        });
+        bundle = gen.bundle;
+        generationMeta = { mode: gen.mode, summary: gen.summary };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return reply.code(400).send({ error: `AI generation failed: ${msg}` });
+      }
     } else {
       return reply.code(400).send({ error: `Unsupported mode: ${String(mode)}` });
     }
@@ -327,6 +363,7 @@ export async function createControlServer(options: ControlServerOptions): Promis
       revision: 1,
       validation,
       diff,
+      ...(generationMeta ? { generation: generationMeta } : {}),
     });
   });
 
@@ -614,6 +651,88 @@ export async function createControlServer(options: ControlServerOptions): Promis
     const { id, key } = req.params as { id: string; key: string };
     const deleted = await store.deleteSecret(id, key);
     if (!deleted) return reply.code(404).send({ error: "Secret not found" });
+    return { ok: true };
+  });
+
+  // ── Phase 4: SelectBench, Compatibility Audit, Multi-Host Registry ──────────
+
+  app.post("/api/studio/v1/scenes/:id/eval-selection", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const draft = await store.getDraft(id);
+    if (!draft) return reply.code(404).send({ error: "Scene not found" });
+
+    const body = (req.body ?? {}) as {
+      goldJsonl?: string;
+      sweepMin?: number;
+      sweepMax?: number;
+      sweepStep?: number;
+    };
+    if (!body.goldJsonl?.trim()) {
+      return reply.code(400).send({ error: "goldJsonl is required" });
+    }
+    try {
+      const samples = parseGoldJsonl(body.goldJsonl);
+      const report = evaluateSelectionThresholds(samples, draft.bundle.selection, {
+        min: body.sweepMin,
+        max: body.sweepMax,
+        step: body.sweepStep,
+      });
+      return { report };
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/studio/v1/audit/compatibility", async (req, reply) => {
+    const body = (req.body ?? {}) as { targetEngineVersion?: string };
+    const targetEngineVersion = body.targetEngineVersion?.trim();
+    if (!targetEngineVersion) {
+      return reply.code(400).send({ error: "targetEngineVersion is required" });
+    }
+    const [scenes, registry] = await Promise.all([store.listScenes(), getRegistry()]);
+    const inputs: Array<{ sceneId: string; bundle: SceneBundle }> = [];
+    for (const s of scenes) {
+      const draft = await store.getDraft(s.id);
+      if (!draft) continue;
+      inputs.push({ sceneId: s.id, bundle: deserializeBundle(draft.bundle) });
+    }
+    const report = await runCompatibilityAudit(inputs, targetEngineVersion, registry);
+    return { report };
+  });
+
+  app.get("/api/studio/v1/hosts", async () => {
+    const hosts = await store.listHosts();
+    return { hosts };
+  });
+
+  app.post("/api/studio/v1/hosts", async (req, reply) => {
+    const body = (req.body ?? {}) as Partial<HostConfig>;
+    const id = body.id?.trim() ?? "";
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(id)) {
+      return reply.code(400).send({ error: "host id must match /^[a-z0-9][a-z0-9-]*$/" });
+    }
+    if (body.kind === "ssh" && (!body.sshHost?.trim() || !body.sshUser?.trim())) {
+      return reply.code(400).send({ error: "sshHost and sshUser are required for ssh hosts" });
+    }
+    const host: HostConfig = {
+      id,
+      label: body.label?.trim() || id,
+      kind: body.kind === "ssh" ? "ssh" : "local",
+      ...(body.sshHost ? { sshHost: body.sshHost.trim() } : {}),
+      ...(body.sshUser ? { sshUser: body.sshUser.trim() } : {}),
+      ...(body.sshPort ? { sshPort: Number(body.sshPort) } : {}),
+      scenesRoot: body.scenesRoot?.trim() || "/srv/aihot-platform/scenes",
+      ...(body.caddyContainer ? { caddyContainer: body.caddyContainer.trim() } : {}),
+      createdAt: new Date().toISOString(),
+    };
+    await store.saveHost(host);
+    return reply.code(201).send({ host });
+  });
+
+  app.delete("/api/studio/v1/hosts/:hostId", async (req, reply) => {
+    const { hostId } = req.params as { hostId: string };
+    const ok = await store.deleteHost(hostId);
+    if (!ok) return reply.code(400).send({ error: "Host not found or cannot delete default local host" });
     return { ok: true };
   });
 

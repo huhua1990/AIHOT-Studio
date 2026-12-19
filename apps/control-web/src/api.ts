@@ -167,6 +167,65 @@ export interface SecretSummary {
   updatedAt: string;
 }
 
+export interface HostConfig {
+  id: string;
+  label: string;
+  kind: "local" | "ssh";
+  sshHost?: string;
+  sshUser?: string;
+  sshPort?: number;
+  scenesRoot: string;
+  caddyContainer?: string;
+  createdAt: string;
+}
+
+export interface TierMetrics {
+  total: number;
+  tp: number;
+  fp: number;
+  tn: number;
+  fn: number;
+  accuracy: number;
+  precision: number;
+  recall: number;
+  f1: number;
+}
+
+export interface SelectionEvalReport {
+  overall: TierMetrics;
+  byTier: Record<string, TierMetrics>;
+  currentThresholds: Record<string, number>;
+  recommendedThresholds: Record<string, number>;
+  misclassified: Array<{
+    id: string;
+    title: string;
+    tier: string;
+    expectedSelected: boolean;
+    predictedSelected: boolean;
+    averageScore: number;
+    threshold: number;
+  }>;
+}
+
+export interface CompatibilityAuditReport {
+  targetEngineVersion: string;
+  total: number;
+  passed: number;
+  failed: number;
+  results: Array<{
+    sceneId: string;
+    ok: boolean;
+    previousEngineVersion: string;
+    targetEngineVersion: string;
+    errors: ValidationIssue[];
+    warnings: ValidationIssue[];
+    incompatibleModules: string[];
+    manifestHash: string | null;
+    durationMs: number;
+  }>;
+  timestamp: string;
+}
+
 export interface SceneDetailResponse {
   scene: {
     id: string;
@@ -216,7 +275,7 @@ export const studioApi = {
   listScenes: () => reqJson<{ scenes: SceneSummary[] }>("/api/studio/v1/scenes"),
   getScene: (id: string) => reqJson<SceneDetailResponse>(`/api/studio/v1/scenes/${encodeURIComponent(id)}`),
   createScene: (payload: Record<string, unknown>) =>
-    reqJson<{ scene: { id: string } }>("/api/studio/v1/scenes", {
+    reqJson<{ scene: { id: string }; generation?: { mode: "llm" | "heuristic"; summary: string } }>("/api/studio/v1/scenes", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
@@ -252,4 +311,22 @@ export const studioApi = {
       method: "DELETE",
     }),
   exportUrl: (id: string) => `/api/studio/v1/scenes/${encodeURIComponent(id)}/export`,
+  evalSelection: (id: string, goldJsonl: string) =>
+    reqJson<{ report: SelectionEvalReport }>(`/api/studio/v1/scenes/${encodeURIComponent(id)}/eval-selection`, {
+      method: "POST",
+      body: JSON.stringify({ goldJsonl }),
+    }),
+  auditCompatibility: (targetEngineVersion: string) =>
+    reqJson<{ report: CompatibilityAuditReport }>("/api/studio/v1/audit/compatibility", {
+      method: "POST",
+      body: JSON.stringify({ targetEngineVersion }),
+    }),
+  listHosts: () => reqJson<{ hosts: HostConfig[] }>("/api/studio/v1/hosts"),
+  saveHost: (payload: Partial<HostConfig>) =>
+    reqJson<{ host: HostConfig }>("/api/studio/v1/hosts", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteHost: (hostId: string) =>
+    reqJson<{ ok: boolean }>(`/api/studio/v1/hosts/${encodeURIComponent(hostId)}`, { method: "DELETE" }),
 };
