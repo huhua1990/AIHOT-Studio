@@ -43,8 +43,9 @@ import {
   sendNotification,
   type NotificationMessage,
 } from "./notifications.ts";
-import { runPromptTest } from "./prompt-playground.ts";
+import { comparePromptVariants, runPromptTest } from "./prompt-playground.ts";
 import { allocateScenePort, buildSceneDatabaseUrl, deriveSceneDbName, LocalRuntimeSupervisor } from "./runtime-supervisor.ts";
+import { discoverSourcesForScene } from "./source-discovery.ts";
 import { checkSourcesHealth } from "./source-health.ts";
 import { SidecarEventBus } from "./sse.ts";
 import { FileStudioStore } from "./store/file-store.ts";
@@ -59,6 +60,7 @@ import {
   type SceneDeliveryConfig,
   type SceneRecord,
   type SerializedSceneBundle,
+  type SourcePatrolConfig,
   type StudioStore,
 } from "./store/types.ts";
 import { createDefaultBundle } from "./template.ts";
@@ -73,6 +75,7 @@ export interface ControlServerOptions {
   store?: StudioStore;
   disableScheduler?: boolean;
   notificationFetch?: typeof fetch;
+  sourceFetch?: typeof fetch;
 }
 
 interface CompileResult {
@@ -182,6 +185,7 @@ export async function createControlServer(options: ControlServerOptions): Promis
   const bus = new SidecarEventBus();
   const supervisor = new LocalRuntimeSupervisor();
   const notifyFetch = options.notificationFetch ?? fetch;
+  const sourceFetch = options.sourceFetch ?? fetch;
 
   const app = Fastify({
     logger: false,
@@ -294,6 +298,58 @@ export async function createControlServer(options: ControlServerOptions): Promis
     return { checkedScenes: scenes.length, triggered: alerts.length, sent, failed };
   }
 
+  async function runSourcePatrol(sceneId: string, quarantineNow = false) {
+    const draft = await store.getDraft(sceneId);
+    if (!draft) return null;
+    const patrol = await store.getSourcePatrol(sceneId);
+    const allSources = draft.bundle.sources?.sources ?? [];
+    const enabledSources = allSources.filter((s) => s.enabled !== false);
+    const report = await checkSourcesHealth(enabledSources, { fetchImpl: sourceFetch });
+
+    const nextStreaks: Record<string, number> = { ...patrol.failStreaks };
+    const quarantinedIds: string[] = [];
+    const shouldQuarantine = quarantineNow || patrol.autoQuarantine;
+
+    for (const r of report.results) {
+      if (r.status === "healthy") {
+        delete nextStreaks[r.id];
+      } else if (r.status === "failed") {
+        const nextCount = (nextStreaks[r.id] ?? 0) + 1;
+        nextStreaks[r.id] = nextCount;
+        if (shouldQuarantine && nextCount >= Math.max(1, patrol.failThreshold)) {
+          quarantinedIds.push(r.id);
+        }
+      }
+    }
+
+    if (quarantinedIds.length > 0) {
+      const qSet = new Set(quarantinedIds);
+      const updatedSources = allSources.map((s) => (qSet.has(s.id) ? { ...s, enabled: false } : s));
+      await store.saveDraft({
+        ...draft,
+        revision: draft.revision + 1,
+        bundle: {
+          ...draft.bundle,
+          sources: {
+            ...draft.bundle.sources,
+            sources: updatedSources,
+          },
+        },
+        updatedAt: new Date().toISOString(),
+      });
+    }
+
+    const updatedPatrol: SourcePatrolConfig = {
+      ...patrol,
+      lastRunAt: new Date().toISOString(),
+      failStreaks: nextStreaks,
+      lastQuarantinedIds: quarantinedIds,
+      updatedAt: new Date().toISOString(),
+    };
+    await store.saveSourcePatrol(updatedPatrol);
+    return { report, patrol: updatedPatrol, quarantinedIds };
+  }
+
   let schedulerTicking = false;
   async function runSchedulerTick() {
     if (schedulerTicking) return;
@@ -336,6 +392,19 @@ export async function createControlServer(options: ControlServerOptions): Promis
 
       if (alertRules.enabled && alertRules.channelIds.length > 0) {
         await runAlertsCheck(false);
+      }
+
+      for (const scene of scenes) {
+        const patrol = await store.getSourcePatrol(scene.id);
+        if (!patrol.enabled) continue;
+        const intervalMs = Math.max(1, patrol.intervalHours) * 3_600_000;
+        const lastMs = patrol.lastRunAt ? Date.parse(patrol.lastRunAt) : 0;
+        if (Number.isFinite(lastMs) && now.getTime() - lastMs < intervalMs) continue;
+        try {
+          await runSourcePatrol(scene.id, false);
+        } catch {
+          // Keep scheduler alive if one scene's patrol fails.
+        }
       }
     } catch {
       // Ignore transient scheduler errors.
@@ -1208,8 +1277,121 @@ export async function createControlServer(options: ControlServerOptions): Promis
       sources = sources.filter((s) => idSet.has(s.id));
     }
 
-    const report = await checkSourcesHealth(sources);
+    const report = await checkSourcesHealth(sources, { fetchImpl: sourceFetch });
     return { report };
+  });
+
+  app.post("/api/studio/v1/scenes/:id/sources/discover", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = (req.body ?? {}) as {
+      topic?: string;
+      keywords?: string;
+      probeHealth?: boolean;
+      limit?: number;
+    };
+    const draft = await store.getDraft(id);
+    if (!draft) return reply.code(404).send({ error: "Scene not found" });
+
+    const apiKey = process.env.LLM_API_KEY?.trim();
+    const baseUrl = process.env.LLM_BASE_URL?.trim();
+    const model = process.env.LLM_MODEL?.trim();
+
+    const report = await discoverSourcesForScene({
+      topic: body.topic?.trim() || draft.bundle.site.SITE.subject || draft.bundle.site.SITE.name || "科技",
+      keywords: body.keywords?.trim(),
+      existingSources: draft.bundle.sources?.sources ?? [],
+      probeHealth: body.probeHealth !== false,
+      limit: body.limit,
+      llm: apiKey && baseUrl && model ? { apiKey, baseUrl, model } : null,
+      fetchImpl: sourceFetch,
+    });
+    return { report };
+  });
+
+  app.get("/api/studio/v1/scenes/:id/sources/patrol", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const scene = await store.getScene(id);
+    if (!scene) return reply.code(404).send({ error: "Scene not found" });
+    const patrol = await store.getSourcePatrol(id);
+    return { patrol };
+  });
+
+  app.put("/api/studio/v1/scenes/:id/sources/patrol", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const scene = await store.getScene(id);
+    if (!scene) return reply.code(404).send({ error: "Scene not found" });
+
+    const body = (req.body ?? {}) as Partial<SourcePatrolConfig>;
+    const current = await store.getSourcePatrol(id);
+    const next: SourcePatrolConfig = {
+      ...current,
+      enabled: typeof body.enabled === "boolean" ? body.enabled : current.enabled,
+      intervalHours:
+        typeof body.intervalHours === "number" && Number.isFinite(body.intervalHours)
+          ? Math.max(1, Math.min(168, Math.floor(body.intervalHours)))
+          : current.intervalHours,
+      failThreshold:
+        typeof body.failThreshold === "number" && Number.isFinite(body.failThreshold)
+          ? Math.max(1, Math.min(20, Math.floor(body.failThreshold)))
+          : current.failThreshold,
+      autoQuarantine: typeof body.autoQuarantine === "boolean" ? body.autoQuarantine : current.autoQuarantine,
+      updatedAt: new Date().toISOString(),
+    };
+    await store.saveSourcePatrol(next);
+    return { patrol: next };
+  });
+
+  app.post("/api/studio/v1/scenes/:id/sources/patrol/run", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = (req.body ?? {}) as { quarantineNow?: boolean };
+    const result = await runSourcePatrol(id, Boolean(body.quarantineNow));
+    if (!result) return reply.code(404).send({ error: "Scene not found" });
+    return result;
+  });
+
+  app.post("/api/studio/v1/scenes/:id/prompts/compare", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = (req.body ?? {}) as {
+      promptName?: string;
+      baselineContent?: string;
+      candidateContent?: string;
+      sampleTitle?: string;
+      sampleBody?: string;
+      sampleTier?: string;
+    };
+    const promptName = body.promptName?.trim();
+    const sampleTitle = body.sampleTitle?.trim();
+    if (!promptName) return reply.code(400).send({ error: "promptName is required" });
+    if (!sampleTitle) return reply.code(400).send({ error: "sampleTitle is required" });
+    if (typeof body.candidateContent !== "string") {
+      return reply.code(400).send({ error: "candidateContent is required" });
+    }
+
+    const draft = await store.getDraft(id);
+    if (!draft) return reply.code(404).send({ error: "Scene not found" });
+
+    const apiKey = process.env.LLM_API_KEY?.trim();
+    const baseUrl = process.env.LLM_BASE_URL?.trim();
+    const model = process.env.LLM_MODEL?.trim();
+
+    try {
+      const comparison = await comparePromptVariants({
+        promptName,
+        prompts: draft.bundle.prompts ?? {},
+        baselineContent: body.baselineContent,
+        candidateContent: body.candidateContent,
+        siteName: draft.bundle.site.SITE.name,
+        subject: draft.bundle.site.SITE.subject,
+        thresholds: draft.bundle.selection?.thresholds ?? { T1: 60, T1_5: 65, T2: 75 },
+        sampleTitle,
+        sampleBody: body.sampleBody ?? "",
+        sampleTier: body.sampleTier,
+        llm: apiKey && baseUrl && model ? { apiKey, baseUrl, model } : null,
+      });
+      return { comparison };
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
   });
 
   app.post("/api/studio/v1/scenes/:id/prompts/test", async (req, reply) => {

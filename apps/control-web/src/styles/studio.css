@@ -1565,6 +1565,91 @@ table.studio-table tr:hover td {
   line-height: 1.45;
 }
 
+/* ── AI Ops Copilot (A/B Compare & Source Discovery) ── */
+.modal.modal-wide {
+  max-width: 920px;
+}
+
+.ab-scroll-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.ab-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.ab-delta-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  font-size: 13px;
+}
+
+.ab-result-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-warm);
+  padding: 12px;
+}
+
+.ab-result-card.is-candidate {
+  border-color: var(--teal);
+  background: var(--surface);
+}
+
+.discover-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.discover-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface-warm);
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.discover-card input[type="checkbox"] {
+  accent-color: var(--teal);
+  margin-top: 3px;
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+.discover-card.active {
+  border-color: var(--teal);
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--teal-tint);
+}
+
+.discover-card-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+@media (max-width: 780px) {
+  .ab-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 900px) {
   .cockpit-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));

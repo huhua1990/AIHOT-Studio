@@ -14,6 +14,7 @@ import type {
   SceneDeliveryConfig,
   SceneRecord,
   SecretRecord,
+  SourcePatrolConfig,
   StudioStore,
 } from "./types.ts";
 
@@ -300,6 +301,25 @@ export class FileStudioStore implements StudioStore {
 
   async saveAlertCooldowns(cooldowns: Record<string, string>): Promise<void> {
     await writeJsonAtomic(this.alertCooldownsFile(), cooldowns);
+  }
+
+  async getSourcePatrol(sceneId: string): Promise<SourcePatrolConfig> {
+    const saved = await readJsonIfExists<SourcePatrolConfig>(path.join(this.sceneDir(sceneId), "source-patrol.json"));
+    if (saved) return saved;
+    return {
+      sceneId,
+      enabled: false,
+      intervalHours: 6,
+      failThreshold: 3,
+      autoQuarantine: true,
+      failStreaks: {},
+      lastQuarantinedIds: [],
+      updatedAt: new Date(0).toISOString(),
+    };
+  }
+
+  async saveSourcePatrol(config: SourcePatrolConfig): Promise<void> {
+    await writeJsonAtomic(path.join(this.sceneDir(config.sceneId), "source-patrol.json"), config);
   }
 
   async getTarget(sceneId: string): Promise<ReleaseTarget | null> {

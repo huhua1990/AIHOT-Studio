@@ -211,6 +211,18 @@ export interface DeliveryLogRecord {
   createdAt: string;
 }
 
+export interface SourcePatrolConfig {
+  sceneId: string;
+  enabled: boolean;
+  intervalHours: number;
+  failThreshold: number;
+  autoQuarantine: boolean;
+  lastRunAt?: string;
+  failStreaks: Record<string, number>;
+  lastQuarantinedIds: string[];
+  updatedAt: string;
+}
+
 export interface StudioStore {
   listScenes(): Promise<SceneRecord[]>;
   getScene(sceneId: string): Promise<SceneRecord | null>;
@@ -258,4 +270,7 @@ export interface StudioStore {
 
   getAlertCooldowns(): Promise<Record<string, string>>;
   saveAlertCooldowns(cooldowns: Record<string, string>): Promise<void>;
+
+  getSourcePatrol(sceneId: string): Promise<SourcePatrolConfig>;
+  saveSourcePatrol(config: SourcePatrolConfig): Promise<void>;
 }

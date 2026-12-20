@@ -231,6 +231,43 @@ export interface SourceHealthReport {
   results: SourceHealthResult[];
 }
 
+export interface PromptCompareResult {
+  baseline: PromptTestResult;
+  candidate: PromptTestResult;
+  delta: {
+    tokensDelta: number;
+    latencyDeltaMs: number;
+    scoreDelta: number | null;
+    decisionChanged: boolean;
+  };
+}
+
+export interface DiscoveredSourceCandidate {
+  origin: "llm" | "catalog";
+  reason: string;
+  source: SourceDef;
+  health?: SourceHealthReport["results"][number];
+}
+
+export interface SourceDiscoveryReport {
+  mode: "llm" | "catalog";
+  topic: string;
+  discoveredAt: string;
+  candidates: DiscoveredSourceCandidate[];
+}
+
+export interface SourcePatrolConfig {
+  sceneId: string;
+  enabled: boolean;
+  intervalHours: number;
+  failThreshold: number;
+  autoQuarantine: boolean;
+  lastRunAt?: string;
+  failStreaks: Record<string, number>;
+  lastQuarantinedIds: string[];
+  updatedAt: string;
+}
+
 export interface PromptTestResult {
   mode: "llm" | "preview";
   promptName: string;
@@ -533,6 +570,41 @@ export const studioApi = {
     reqJson<{ report: SourceHealthReport }>(`/api/studio/v1/scenes/${encodeURIComponent(id)}/sources/check`, {
       method: "POST",
       body: JSON.stringify(sourceIds ? { sourceIds } : {}),
+    }),
+  discoverSources: (
+    id: string,
+    payload: { topic?: string; keywords?: string; probeHealth?: boolean; limit?: number },
+  ) =>
+    reqJson<{ report: SourceDiscoveryReport }>(`/api/studio/v1/scenes/${encodeURIComponent(id)}/sources/discover`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getSourcePatrol: (id: string) =>
+    reqJson<{ patrol: SourcePatrolConfig }>(`/api/studio/v1/scenes/${encodeURIComponent(id)}/sources/patrol`),
+  saveSourcePatrol: (id: string, payload: Partial<SourcePatrolConfig>) =>
+    reqJson<{ patrol: SourcePatrolConfig }>(`/api/studio/v1/scenes/${encodeURIComponent(id)}/sources/patrol`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  runSourcePatrol: (id: string, quarantineNow = false) =>
+    reqJson<{ report: SourceHealthReport; patrol: SourcePatrolConfig; quarantinedIds: string[] }>(
+      `/api/studio/v1/scenes/${encodeURIComponent(id)}/sources/patrol/run`,
+      { method: "POST", body: JSON.stringify({ quarantineNow }) },
+    ),
+  comparePrompt: (
+    id: string,
+    payload: {
+      promptName: string;
+      baselineContent?: string;
+      candidateContent: string;
+      sampleTitle: string;
+      sampleBody: string;
+      sampleTier?: string;
+    },
+  ) =>
+    reqJson<{ comparison: PromptCompareResult }>(`/api/studio/v1/scenes/${encodeURIComponent(id)}/prompts/compare`, {
+      method: "POST",
+      body: JSON.stringify(payload),
     }),
   testPrompt: (
     id: string,
