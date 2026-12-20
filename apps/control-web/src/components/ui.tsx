@@ -179,6 +179,63 @@ export function IconServer({ size = 15, className }: IconProps) {
   );
 }
 
+export function IconGrid({ size = 14, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <rect x="3.5" y="3.5" width="7" height="7" rx="1.8" />
+      <rect x="13.5" y="3.5" width="7" height="7" rx="1.8" />
+      <rect x="3.5" y="13.5" width="7" height="7" rx="1.8" />
+      <rect x="13.5" y="13.5" width="7" height="7" rx="1.8" />
+    </svg>
+  );
+}
+
+export function IconGauge({ size = 14, className }: IconProps) {
+  return (
+    <svg {...baseProps(size, className)}>
+      <path d="M12 14l4-4" />
+      <path d="M3.34 19a10 10 0 1 1 17.32 0" />
+      <circle cx="12" cy="14" r="1.4" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+export function BrandMarkSvg({ size = 36 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 32 32" fill="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="aihot-seal-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#14717d" />
+          <stop offset="55%" stopColor="#0f5c66" />
+          <stop offset="100%" stopColor="#093d44" />
+        </linearGradient>
+        <linearGradient id="aihot-spark-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#ec6b47" />
+          <stop offset="100%" stopColor="#c84b31" />
+        </linearGradient>
+      </defs>
+      <rect x="0.5" y="0.5" width="31" height="31" rx="8" fill="url(#aihot-seal-grad)" />
+      <rect
+        x="2.75"
+        y="2.75"
+        width="26.5"
+        height="26.5"
+        rx="6"
+        stroke="#f6f3ed"
+        strokeOpacity="0.24"
+        strokeWidth="1"
+      />
+      <rect x="7" y="7.5" width="7.2" height="7.2" rx="2" fill="#f6f3ed" fillOpacity="0.95" />
+      <rect x="7" y="17.3" width="7.2" height="7.2" rx="2" fill="#f6f3ed" fillOpacity="0.62" />
+      <rect x="16.8" y="17.3" width="7.2" height="7.2" rx="2" fill="#f6f3ed" fillOpacity="0.88" />
+      <path
+        d="M20.9 5.6L22.25 9.6L26.25 10.95L22.25 12.3L20.9 16.3L19.55 12.3L15.55 10.95L19.55 9.6Z"
+        fill="url(#aihot-spark-grad)"
+      />
+    </svg>
+  );
+}
+
 export interface InfoTipProps {
   content: ReactNode;
   title?: string;

@@ -22,17 +22,24 @@ export interface DiffResult {
   domainChanged: boolean;
 }
 
+export type BlueprintSector = "tech" | "business" | "industry" | "culture";
+
 export interface BlueprintMeta {
   id: string;
   name: string;
   defaultSceneId: string;
   subject: string;
+  sector?: BlueprintSector;
   tagline: string;
   description: string;
   categories: string[];
   sourceCount: number;
   promptCount: number;
   accent: "teal" | "emerald" | "amber" | "vermilion";
+  origin?: "builtin" | "community";
+  createdAt?: string;
+  sourceUrl?: string;
+  savedFromSceneId?: string;
 }
 
 export interface ModuleMeta {
@@ -43,6 +50,12 @@ export interface ModuleMeta {
   description: string;
   engineCompat: string;
   envKeys: string[];
+  origin?: "builtin" | "community";
+  usedByScenes?: string[];
+  installedAt?: string;
+  gitUrl?: string;
+  gitRef?: string;
+  subDir?: string;
   configSchema: {
     type: "object";
     properties?: Record<
@@ -231,6 +244,43 @@ export interface SourceHealthReport {
   results: SourceHealthResult[];
 }
 
+export interface PromptCompareResult {
+  baseline: PromptTestResult;
+  candidate: PromptTestResult;
+  delta: {
+    tokensDelta: number;
+    latencyDeltaMs: number;
+    scoreDelta: number | null;
+    decisionChanged: boolean;
+  };
+}
+
+export interface DiscoveredSourceCandidate {
+  origin: "llm" | "catalog";
+  reason: string;
+  source: SourceDef;
+  health?: SourceHealthReport["results"][number];
+}
+
+export interface SourceDiscoveryReport {
+  mode: "llm" | "catalog";
+  topic: string;
+  discoveredAt: string;
+  candidates: DiscoveredSourceCandidate[];
+}
+
+export interface SourcePatrolConfig {
+  sceneId: string;
+  enabled: boolean;
+  intervalHours: number;
+  failThreshold: number;
+  autoQuarantine: boolean;
+  lastRunAt?: string;
+  failStreaks: Record<string, number>;
+  lastQuarantinedIds: string[];
+  updatedAt: string;
+}
+
 export interface PromptTestResult {
   mode: "llm" | "preview";
   promptName: string;
@@ -284,6 +334,79 @@ export interface CockpitReport {
   generatedAt: string;
   totals: CockpitTotals;
   scenes: SceneCockpitMetrics[];
+}
+
+export type ChannelKind = "feishu" | "dingtalk" | "wecom" | "telegram" | "webhook";
+export type DeliveryMode = "digest" | "stories" | "daily";
+
+export interface NotificationChannelView {
+  id: string;
+  name: string;
+  kind: ChannelKind;
+  enabled: boolean;
+  hasSecret: boolean;
+  chatId: string;
+  maskedTarget: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AlertRulesConfig {
+  enabled: boolean;
+  channelIds: string[];
+  cooldownMinutes: number;
+  onInstanceFailed: boolean;
+  failingSourcesThreshold: number;
+  dailyCostLimitUsd: number;
+  updatedAt: string;
+}
+
+export interface SceneDeliveryConfig {
+  sceneId: string;
+  enabled: boolean;
+  channelIds: string[];
+  mode: DeliveryMode;
+  maxItems: number;
+  scheduleEnabled: boolean;
+  scheduleTime: string;
+  lastSentDate?: string;
+  updatedAt: string;
+}
+
+export interface DeliveryLogRecord {
+  id: string;
+  category: "digest" | "alert" | "test";
+  sceneId?: string;
+  sceneName?: string;
+  channelId: string;
+  channelName: string;
+  channelKind: ChannelKind;
+  title: string;
+  status: "ok" | "failed";
+  error?: string;
+  summary?: string;
+  createdAt: string;
+}
+
+export interface DigestPreview {
+  sceneId: string;
+  sceneName: string;
+  mode: DeliveryMode;
+  dailyKey: string | null;
+  dailyAt: string | null;
+  dailySummary: string;
+  items: Array<{
+    title: string;
+    url?: string;
+    summary?: string;
+    score?: number | null;
+    category?: string | null;
+  }>;
+  message: {
+    title: string;
+    summary: string;
+    siteUrl?: string;
+  };
 }
 
 export interface SceneLogsResponse {
@@ -389,6 +512,42 @@ export const studioApi = {
   getCockpit: () => reqJson<CockpitReport>("/api/studio/v1/cockpit"),
   listModules: () => reqJson<{ modules: ModuleMeta[] }>("/api/studio/v1/modules"),
   listBlueprints: () => reqJson<{ blueprints: BlueprintMeta[] }>("/api/studio/v1/blueprints"),
+  installModule: (payload: {
+    mode: "git" | "json";
+    gitUrl?: string;
+    ref?: string;
+    subDir?: string;
+    meta?: unknown;
+  }) =>
+    reqJson<{ module: ModuleMeta }>("/api/studio/v1/modules/install", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  uninstallModule: (name: string) =>
+    reqJson<{ ok: boolean }>(`/api/studio/v1/modules/${encodeURIComponent(name)}`, { method: "DELETE" }),
+  installBlueprint: (payload: {
+    mode: "url" | "json";
+    url?: string;
+    id?: string;
+    name?: string;
+    tagline?: string;
+    description?: string;
+    bundle?: unknown;
+  }) =>
+    reqJson<{ blueprint: BlueprintMeta }>("/api/studio/v1/blueprints/install", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  saveSceneAsBlueprint: (
+    sceneId: string,
+    payload: { blueprintId?: string; name?: string; tagline?: string; description?: string },
+  ) =>
+    reqJson<{ blueprint: BlueprintMeta }>(`/api/studio/v1/scenes/${encodeURIComponent(sceneId)}/save-blueprint`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteBlueprint: (blueprintId: string) =>
+    reqJson<{ ok: boolean }>(`/api/studio/v1/blueprints/${encodeURIComponent(blueprintId)}`, { method: "DELETE" }),
   listScenes: () => reqJson<{ scenes: SceneSummary[] }>("/api/studio/v1/scenes"),
   getScene: (id: string) => reqJson<SceneDetailResponse>(`/api/studio/v1/scenes/${encodeURIComponent(id)}`),
   createScene: (payload: Record<string, unknown>) =>
@@ -461,6 +620,41 @@ export const studioApi = {
       method: "POST",
       body: JSON.stringify(sourceIds ? { sourceIds } : {}),
     }),
+  discoverSources: (
+    id: string,
+    payload: { topic?: string; keywords?: string; probeHealth?: boolean; limit?: number },
+  ) =>
+    reqJson<{ report: SourceDiscoveryReport }>(`/api/studio/v1/scenes/${encodeURIComponent(id)}/sources/discover`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getSourcePatrol: (id: string) =>
+    reqJson<{ patrol: SourcePatrolConfig }>(`/api/studio/v1/scenes/${encodeURIComponent(id)}/sources/patrol`),
+  saveSourcePatrol: (id: string, payload: Partial<SourcePatrolConfig>) =>
+    reqJson<{ patrol: SourcePatrolConfig }>(`/api/studio/v1/scenes/${encodeURIComponent(id)}/sources/patrol`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  runSourcePatrol: (id: string, quarantineNow = false) =>
+    reqJson<{ report: SourceHealthReport; patrol: SourcePatrolConfig; quarantinedIds: string[] }>(
+      `/api/studio/v1/scenes/${encodeURIComponent(id)}/sources/patrol/run`,
+      { method: "POST", body: JSON.stringify({ quarantineNow }) },
+    ),
+  comparePrompt: (
+    id: string,
+    payload: {
+      promptName: string;
+      baselineContent?: string;
+      candidateContent: string;
+      sampleTitle: string;
+      sampleBody: string;
+      sampleTier?: string;
+    },
+  ) =>
+    reqJson<{ comparison: PromptCompareResult }>(`/api/studio/v1/scenes/${encodeURIComponent(id)}/prompts/compare`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   testPrompt: (
     id: string,
     payload: { promptName: string; promptContent?: string; sampleTitle: string; sampleBody: string; sampleTier?: string },
@@ -477,4 +671,66 @@ export const studioApi = {
     ),
   deleteHost: (hostId: string) =>
     reqJson<{ ok: boolean }>(`/api/studio/v1/hosts/${encodeURIComponent(hostId)}`, { method: "DELETE" }),
+
+  listChannels: () => reqJson<{ channels: NotificationChannelView[] }>("/api/studio/v1/channels"),
+  saveChannel: (payload: {
+    id?: string;
+    name: string;
+    kind: ChannelKind;
+    enabled?: boolean;
+    target?: string;
+    secret?: string;
+    clearSecret?: boolean;
+    chatId?: string;
+  }) =>
+    reqJson<{ channel: NotificationChannelView }>("/api/studio/v1/channels", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteChannel: (channelId: string) =>
+    reqJson<{ ok: boolean }>(`/api/studio/v1/channels/${encodeURIComponent(channelId)}`, { method: "DELETE" }),
+  testChannel: (channelId: string) =>
+    reqJson<{ ok: boolean; error?: string }>(`/api/studio/v1/channels/${encodeURIComponent(channelId)}/test`, {
+      method: "POST",
+    }),
+  getAlertRules: () => reqJson<{ rules: AlertRulesConfig }>("/api/studio/v1/alerts/rules"),
+  saveAlertRules: (payload: Partial<AlertRulesConfig>) =>
+    reqJson<{ rules: AlertRulesConfig }>("/api/studio/v1/alerts/rules", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  checkAlerts: (ignoreCooldown = false) =>
+    reqJson<{ checkedScenes: number; triggered: number; sent: number; failed: number }>(
+      "/api/studio/v1/alerts/check",
+      { method: "POST", body: JSON.stringify({ ignoreCooldown }) },
+    ),
+  listDeliveryLogs: (options?: { sceneId?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (options?.sceneId) qs.set("sceneId", options.sceneId);
+    if (options?.limit) qs.set("limit", String(options.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return reqJson<{ logs: DeliveryLogRecord[] }>(`/api/studio/v1/delivery/logs${suffix}`);
+  },
+  getSceneDelivery: (id: string) =>
+    reqJson<{ config: SceneDeliveryConfig }>(`/api/studio/v1/scenes/${encodeURIComponent(id)}/delivery`),
+  saveSceneDelivery: (id: string, payload: Partial<SceneDeliveryConfig>) =>
+    reqJson<{ config: SceneDeliveryConfig }>(`/api/studio/v1/scenes/${encodeURIComponent(id)}/delivery`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  previewSceneDelivery: (id: string, payload: { mode?: DeliveryMode; maxItems?: number }) =>
+    reqJson<{ digest: DigestPreview }>(`/api/studio/v1/scenes/${encodeURIComponent(id)}/delivery/preview`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  sendSceneDelivery: (id: string, payload: { mode?: DeliveryMode; maxItems?: number; channelIds?: string[] }) =>
+    reqJson<{
+      digest: DigestPreview;
+      sent: number;
+      failed: number;
+      results: Array<{ channelId: string; channelName: string; ok: boolean; error?: string }>;
+    }>(`/api/studio/v1/scenes/${encodeURIComponent(id)}/delivery/send`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };

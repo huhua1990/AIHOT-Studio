@@ -16,6 +16,7 @@
     "studio": "node scripts/studio.ts",
     "sidecar": "node apps/sidecar/src/main.ts",
     "init:local": "node scripts/init-local-scene.ts",
+    "create:plugin": "node scripts/create-plugin.ts",
     "dev:api": "node apps/control-api/src/main.ts",
     "dev:web": "npm -w @aihot-studio/control-web run dev",
     "build:web": "npm -w @aihot-studio/control-web run build",

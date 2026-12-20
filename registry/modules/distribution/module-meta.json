@@ -1,0 +1,35 @@
+{
+  "name": "distribution",
+  "packageName": "@aihot/distribution",
+  "version": "1.0.0",
+  "displayName": "分发工作台",
+  "description": "内置多渠道草稿生成、内容润色、模板卡片与后台运行监控页面",
+  "engineCompat": ">=1.0.0",
+  "entries": {
+    "module": "@aihot/distribution/module",
+    "server": "@aihot/distribution/server",
+    "web": "@aihot/distribution/web"
+  },
+  "exports": {
+    "module": "distributionModule",
+    "server": "distributionServerModule",
+    "web": "distributionWebModule"
+  },
+  "envKeys": [],
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "defaultTemplate": {
+        "type": "string",
+        "description": "默认卡片排版模板名称",
+        "default": "daily-card"
+      },
+      "autoPolish": {
+        "type": "boolean",
+        "description": "生成草稿后是否自动润色文案",
+        "default": true
+      }
+    },
+    "required": []
+  }
+}

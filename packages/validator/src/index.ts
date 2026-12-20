@@ -53,7 +53,60 @@ function checkRegex(
   }
 }
 
-function checkPrompts(prompts: Record<string, string>, errors: ValidationIssue[]): void {
+function expandPrompt(
+  name: string,
+  prompts: Record<string, string>,
+  visiting = new Set<string>(),
+): string {
+  const content = prompts[name];
+  if (typeof content !== "string" || visiting.has(name)) return "";
+  visiting.add(name);
+  const expanded = content.replace(PROMPT_TOKEN, (full, isInclude: string | undefined, key: string) => {
+    if (!isInclude || !(key in prompts)) return full;
+    return expandPrompt(key, prompts, visiting);
+  });
+  visiting.delete(name);
+  return expanded;
+}
+
+function checkPromptContracts(prompts: Record<string, string>, errors: ValidationIssue[]): void {
+  if (typeof prompts.prefilter === "string") {
+    const text = expandPrompt("prefilter", prompts);
+    const missing: string[] = [];
+    if (!/json/i.test(text)) missing.push("json");
+    for (const token of ["label", "PASS", "BLOCK", "UNKNOWN"]) {
+      if (!text.includes(token)) missing.push(token);
+    }
+    if (missing.length > 0) {
+      errors.push({
+        level: "error",
+        code: "PROMPT_MISSING_JSON_CONTRACT",
+        file: "prompts/prefilter.md",
+        message: `prefilter prompt is missing required JSON output contract tokens: ${missing.join(", ")}`,
+      });
+    }
+  }
+
+  if (typeof prompts["selection-score"] === "string") {
+    const text = expandPrompt("selection-score", prompts);
+    const missing: string[] = [];
+    if (!/json/i.test(text)) missing.push("json");
+    if (!text.includes("attentionScore")) missing.push("attentionScore");
+    if (missing.length > 0) {
+      errors.push({
+        level: "error",
+        code: "PROMPT_MISSING_JSON_CONTRACT",
+        file: "prompts/selection-score.md",
+        message: `selection-score prompt is missing required JSON output contract tokens: ${missing.join(", ")}`,
+      });
+    }
+  }
+}
+
+function checkPrompts(
+  prompts: Record<string, string>,
+  errors: ValidationIssue[],
+): void {
   const names = Object.keys(prompts).sort();
   if (names.length === 0) {
     errors.push({
@@ -121,6 +174,8 @@ function checkPrompts(prompts: Record<string, string>, errors: ValidationIssue[]
       dfs(name, [name]);
     }
   }
+
+  checkPromptContracts(prompts, errors);
 }
 
 export function validateBundle(

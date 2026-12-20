@@ -10,7 +10,6 @@ import fastifyStatic from "@fastify/static";
 import Fastify, { type FastifyInstance } from "fastify";
 import {
   loadBundleFromDir,
-  loadModuleRegistry,
   sha256Buffer,
   type ModuleMeta,
   type ReleaseMeta,
@@ -34,19 +33,46 @@ import {
 } from "@aihot-studio/protocol";
 import { validateBundle, type ValidationReport } from "@aihot-studio/validator";
 import { createBundleFromBlueprint, listBlueprints } from "./blueprints.ts";
-import { aggregateCockpitTotals, collectSceneMetrics } from "./cockpit.ts";
+import { aggregateCockpitTotals, collectSceneMetrics, type SceneCockpitMetrics } from "./cockpit.ts";
 import { encryptSecret, generateSidecarToken, loadOrCreateMasterKey, maskSecret, verifyToken } from "./crypto.ts";
-import { runPromptTest } from "./prompt-playground.ts";
+import {
+  deleteCommunityBlueprint,
+  getCommunityBlueprint,
+  installCommunityBlueprintFromUrl,
+  installCommunityModuleFromGit,
+  installCommunityModuleFromJson,
+  listCommunityBlueprints,
+  listEnrichedModules,
+  loadMergedModuleRegistry,
+  MarketplaceError,
+  saveCommunityBlueprint,
+  uninstallCommunityModule,
+} from "./marketplace.ts";
+import {
+  collectSceneDigest,
+  evaluateOperationalAlerts,
+  maskChannelTarget,
+  sendNotification,
+  type NotificationMessage,
+} from "./notifications.ts";
+import { comparePromptVariants, runPromptTest } from "./prompt-playground.ts";
 import { allocateScenePort, buildSceneDatabaseUrl, deriveSceneDbName, LocalRuntimeSupervisor } from "./runtime-supervisor.ts";
+import { discoverSourcesForScene } from "./source-discovery.ts";
 import { checkSourcesHealth } from "./source-health.ts";
 import { SidecarEventBus } from "./sse.ts";
 import { FileStudioStore } from "./store/file-store.ts";
 import {
   deserializeBundle,
   serializeBundle,
+  type AlertRulesConfig,
+  type ChannelKind,
+  type DeliveryMode,
+  type NotificationChannelRecord,
   type ReleaseRecord,
+  type SceneDeliveryConfig,
   type SceneRecord,
   type SerializedSceneBundle,
+  type SourcePatrolConfig,
   type StudioStore,
 } from "./store/types.ts";
 import { createDefaultBundle } from "./template.ts";
@@ -59,6 +85,9 @@ export interface ControlServerOptions {
   webDistDir?: string;
   masterKey?: string;
   store?: StudioStore;
+  disableScheduler?: boolean;
+  notificationFetch?: typeof fetch;
+  sourceFetch?: typeof fetch;
 }
 
 interface CompileResult {
@@ -115,6 +144,31 @@ function releaseToTarget(rel: ReleaseRecord, isRollback = false): ReleaseTarget 
   };
 }
 
+function safeChannelView(ch: NotificationChannelRecord) {
+  return {
+    id: ch.id,
+    name: ch.name,
+    kind: ch.kind,
+    enabled: ch.enabled,
+    hasSecret: Boolean(ch.secretEncrypted),
+    chatId: ch.chatId ?? "",
+    maskedTarget: ch.maskedTarget,
+    createdAt: ch.createdAt,
+    updatedAt: ch.updatedAt,
+  };
+}
+
+const VALID_CHANNEL_KINDS = new Set<ChannelKind>(["feishu", "dingtalk", "wecom", "telegram", "webhook"]);
+const VALID_DELIVERY_MODES = new Set<DeliveryMode>(["digest", "stories", "daily"]);
+
+function formatLocalHHMM(d: Date): string {
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+function formatLocalDate(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 function safeSceneView(scene: SceneRecord) {
   return {
     id: scene.id,
@@ -142,6 +196,8 @@ export async function createControlServer(options: ControlServerOptions): Promis
   const masterKey = await loadOrCreateMasterKey(options.dataDir, options.masterKey);
   const bus = new SidecarEventBus();
   const supervisor = new LocalRuntimeSupervisor();
+  const notifyFetch = options.notificationFetch ?? fetch;
+  const sourceFetch = options.sourceFetch ?? fetch;
 
   const app = Fastify({
     logger: false,
@@ -150,12 +206,257 @@ export async function createControlServer(options: ControlServerOptions): Promis
 
   await app.register(cors, { origin: true });
 
+  async function resolveSceneDbContext(
+    scene: SceneRecord,
+    hosts?: HostConfig[],
+  ): Promise<{ databaseUrl: string | null; pgContainer?: string }> {
+    const hostList = hosts ?? (await store.listHosts());
+    const defaultHost = hostList.find((h) => h.id === "local") ?? hostList[0];
+    const host = hostList.find((h) => h.id === scene.hostId) ?? defaultHost;
+    const databaseUrl = host?.pgAdminUrl?.trim()
+      ? buildSceneDatabaseUrl(host.pgAdminUrl.trim(), deriveSceneDbName(scene.id))
+      : null;
+    return { databaseUrl, pgContainer: host?.pgContainer };
+  }
+
+  async function dispatchToChannels(
+    channelIds: string[],
+    message: NotificationMessage,
+    opts: { category: "digest" | "alert" | "test"; sceneId?: string; sceneName?: string },
+  ): Promise<{ sent: number; failed: number; results: Array<{ channelId: string; channelName: string; ok: boolean; error?: string }> }> {
+    const allChannels = await store.listChannels();
+    const idSet = new Set(channelIds);
+    const targets = allChannels.filter((c) => idSet.has(c.id) && c.enabled);
+    let sent = 0;
+    let failed = 0;
+    const results: Array<{ channelId: string; channelName: string; ok: boolean; error?: string }> = [];
+
+    for (const ch of targets) {
+      const res = await sendNotification(ch, masterKey, message, notifyFetch);
+      if (res.ok) sent += 1;
+      else failed += 1;
+      results.push({ channelId: ch.id, channelName: ch.name, ok: res.ok, ...(res.error ? { error: res.error } : {}) });
+      await store.appendDeliveryLog({
+        id: `dl_${randomUUID().slice(0, 12)}`,
+        category: opts.category,
+        ...(opts.sceneId ? { sceneId: opts.sceneId } : {}),
+        ...(opts.sceneName ? { sceneName: opts.sceneName } : {}),
+        channelId: ch.id,
+        channelName: ch.name,
+        channelKind: ch.kind,
+        title: message.title,
+        status: res.ok ? "ok" : "failed",
+        ...(res.error ? { error: res.error } : {}),
+        summary: message.summary.slice(0, 160),
+        createdAt: new Date().toISOString(),
+      });
+    }
+
+    return { sent, failed, results };
+  }
+
+  async function runAlertsCheck(ignoreCooldown = false) {
+    const [rules, scenes, hosts, cooldowns] = await Promise.all([
+      store.getAlertRules(),
+      store.listScenes(),
+      store.listHosts(),
+      store.getAlertCooldowns(),
+    ]);
+
+    const sceneEntries = await Promise.all(
+      scenes.map(async (scene) => {
+        const [heartbeat, dbCtx] = await Promise.all([
+          store.getHeartbeat(scene.id),
+          resolveSceneDbContext(scene, hosts),
+        ]);
+        const metrics = await collectSceneMetrics(scene.id, dbCtx.databaseUrl, dbCtx.pgContainer);
+        return { scene, heartbeat, metrics };
+      }),
+    );
+
+    const metricsMap = new Map<string, SceneCockpitMetrics>();
+    for (const entry of sceneEntries) metricsMap.set(entry.scene.id, entry.metrics);
+
+    const now = new Date();
+    const alerts = evaluateOperationalAlerts({
+      rules,
+      scenes: sceneEntries.map((e) => ({ scene: e.scene, heartbeat: e.heartbeat })),
+      metricsMap,
+      cooldowns,
+      now,
+      ignoreCooldown,
+    });
+
+    if (rules.channelIds.length === 0 || alerts.length === 0) {
+      return { checkedScenes: scenes.length, triggered: alerts.length, sent: 0, failed: 0 };
+    }
+
+    let sent = 0;
+    let failed = 0;
+    const nextCooldowns = { ...cooldowns };
+    for (const alert of alerts) {
+      const outcome = await dispatchToChannels(rules.channelIds, alert.message, {
+        category: "alert",
+        sceneId: alert.sceneId,
+        sceneName: alert.sceneName,
+      });
+      sent += outcome.sent;
+      failed += outcome.failed;
+      if (outcome.sent > 0) {
+        nextCooldowns[alert.dedupeKey] = now.toISOString();
+      }
+    }
+    await store.saveAlertCooldowns(nextCooldowns);
+    return { checkedScenes: scenes.length, triggered: alerts.length, sent, failed };
+  }
+
+  async function runSourcePatrol(sceneId: string, quarantineNow = false) {
+    const draft = await store.getDraft(sceneId);
+    if (!draft) return null;
+    const patrol = await store.getSourcePatrol(sceneId);
+    const allSources = draft.bundle.sources?.sources ?? [];
+    const enabledSources = allSources.filter((s) => s.enabled !== false);
+    const report = await checkSourcesHealth(enabledSources, { fetchImpl: sourceFetch });
+
+    const nextStreaks: Record<string, number> = { ...patrol.failStreaks };
+    const quarantinedIds: string[] = [];
+    const shouldQuarantine = quarantineNow || patrol.autoQuarantine;
+
+    for (const r of report.results) {
+      if (r.status === "healthy") {
+        delete nextStreaks[r.id];
+      } else if (r.status === "failed") {
+        const nextCount = (nextStreaks[r.id] ?? 0) + 1;
+        nextStreaks[r.id] = nextCount;
+        if (shouldQuarantine && nextCount >= Math.max(1, patrol.failThreshold)) {
+          quarantinedIds.push(r.id);
+        }
+      }
+    }
+
+    if (quarantinedIds.length > 0) {
+      const qSet = new Set(quarantinedIds);
+      const updatedSources = allSources.map((s) => (qSet.has(s.id) ? { ...s, enabled: false } : s));
+      await store.saveDraft({
+        ...draft,
+        revision: draft.revision + 1,
+        bundle: {
+          ...draft.bundle,
+          sources: {
+            ...draft.bundle.sources,
+            sources: updatedSources,
+          },
+        },
+        updatedAt: new Date().toISOString(),
+      });
+    }
+
+    const updatedPatrol: SourcePatrolConfig = {
+      ...patrol,
+      lastRunAt: new Date().toISOString(),
+      failStreaks: nextStreaks,
+      lastQuarantinedIds: quarantinedIds,
+      updatedAt: new Date().toISOString(),
+    };
+    await store.saveSourcePatrol(updatedPatrol);
+    return { report, patrol: updatedPatrol, quarantinedIds };
+  }
+
+  let schedulerTicking = false;
+  async function runSchedulerTick() {
+    if (schedulerTicking) return;
+    schedulerTicking = true;
+    try {
+      const now = new Date();
+      const hhmm = formatLocalHHMM(now);
+      const today = formatLocalDate(now);
+
+      const [scenes, hosts, alertRules] = await Promise.all([
+        store.listScenes(),
+        store.listHosts(),
+        store.getAlertRules(),
+      ]);
+
+      for (const scene of scenes) {
+        const cfg = await store.getSceneDelivery(scene.id);
+        if (!cfg.enabled || !cfg.scheduleEnabled || cfg.channelIds.length === 0) continue;
+        if (cfg.scheduleTime !== hhmm || cfg.lastSentDate === today) continue;
+        try {
+          const [dbCtx, hb] = await Promise.all([
+            resolveSceneDbContext(scene, hosts),
+            store.getHeartbeat(scene.id),
+          ]);
+          const digest = await collectSceneDigest(scene, dbCtx.databaseUrl, dbCtx.pgContainer, {
+            mode: cfg.mode,
+            maxItems: cfg.maxItems,
+            siteUrl: hb?.siteUrl,
+          });
+          await dispatchToChannels(cfg.channelIds, digest.message, {
+            category: "digest",
+            sceneId: scene.id,
+            sceneName: scene.displayName,
+          });
+          await store.saveSceneDelivery({ ...cfg, lastSentDate: today, updatedAt: new Date().toISOString() });
+        } catch {
+          // Keep scheduler alive even if one scene DB is temporarily unavailable.
+        }
+      }
+
+      if (alertRules.enabled && alertRules.channelIds.length > 0) {
+        await runAlertsCheck(false);
+      }
+
+      for (const scene of scenes) {
+        const patrol = await store.getSourcePatrol(scene.id);
+        if (!patrol.enabled) continue;
+        const intervalMs = Math.max(1, patrol.intervalHours) * 3_600_000;
+        const lastMs = patrol.lastRunAt ? Date.parse(patrol.lastRunAt) : 0;
+        if (Number.isFinite(lastMs) && now.getTime() - lastMs < intervalMs) continue;
+        try {
+          await runSourcePatrol(scene.id, false);
+        } catch {
+          // Keep scheduler alive if one scene's patrol fails.
+        }
+      }
+    } catch {
+      // Ignore transient scheduler errors.
+    } finally {
+      schedulerTicking = false;
+    }
+  }
+
+  let schedulerTimer: NodeJS.Timeout | null = null;
+  if (!options.disableScheduler) {
+    schedulerTimer = setInterval(() => {
+      void runSchedulerTick();
+    }, 60_000);
+    schedulerTimer.unref?.();
+  }
+
   app.addHook("onClose", async () => {
+    if (schedulerTimer) {
+      clearInterval(schedulerTimer);
+      schedulerTimer = null;
+    }
     bus.closeAll();
     await supervisor.stopAll();
   });
 
-  const getRegistry = async () => loadModuleRegistry(options.registryDir);
+  const getRegistry = async () => loadMergedModuleRegistry(options.registryDir, options.dataDir);
+  const getBuiltinBlueprintIds = () => new Set(listBlueprints().map((b) => b.id));
+
+  async function collectSceneModuleUsage(): Promise<Array<{ id: string; enabledModules: string[] }>> {
+    const scenes = await store.listScenes();
+    return Promise.all(
+      scenes.map(async (s) => {
+        const draft = await store.getDraft(s.id);
+        return {
+          id: s.id,
+          enabledModules: draft ? Object.keys(draft.bundle.modules?.enabled ?? {}).sort() : [],
+        };
+      }),
+    );
+  }
 
   async function publishSceneDraft(
     id: string,
@@ -279,16 +580,14 @@ export async function createControlServer(options: ControlServerOptions): Promis
 
   app.get("/api/studio/v1/cockpit", async () => {
     const [scenes, hosts] = await Promise.all([store.listScenes(), store.listHosts()]);
-    const defaultHost = hosts.find((h) => h.id === "local") ?? hosts[0];
 
     const entries = await Promise.all(
       scenes.map(async (scene) => {
-        const host = hosts.find((h) => h.id === scene.hostId) ?? defaultHost;
-        const hb = await store.getHeartbeat(scene.id);
-        const dbUrl = host?.pgAdminUrl?.trim()
-          ? buildSceneDatabaseUrl(host.pgAdminUrl.trim(), deriveSceneDbName(scene.id))
-          : null;
-        const metrics = await collectSceneMetrics(scene.id, dbUrl, host?.pgContainer);
+        const [hb, dbCtx] = await Promise.all([
+          store.getHeartbeat(scene.id),
+          resolveSceneDbContext(scene, hosts),
+        ]);
+        const metrics = await collectSceneMetrics(scene.id, dbCtx.databaseUrl, dbCtx.pgContainer);
         return { metrics, online: hb?.phase === "applied" };
       }),
     );
@@ -303,15 +602,174 @@ export async function createControlServer(options: ControlServerOptions): Promis
   });
 
   app.get("/api/studio/v1/modules", async () => {
-    const registry = await getRegistry();
-    return {
-      modules: Object.values(registry).sort((a, b) => a.name.localeCompare(b.name)),
-    };
+    const usage = await collectSceneModuleUsage();
+    const modules = await listEnrichedModules(options.registryDir, options.dataDir, usage);
+    return { modules };
   });
 
-  app.get("/api/studio/v1/blueprints", async () => ({
-    blueprints: listBlueprints(),
-  }));
+  app.post("/api/studio/v1/modules/install", async (req, reply) => {
+    const body = (req.body ?? {}) as {
+      mode?: "git" | "json";
+      gitUrl?: string;
+      ref?: string;
+      subDir?: string;
+      meta?: unknown;
+    };
+    try {
+      if (body.mode === "git" || (!body.mode && body.gitUrl)) {
+        if (!body.gitUrl?.trim()) {
+          return reply.code(400).send({ error: "请填写 Git 仓库地址" });
+        }
+        const mod = await installCommunityModuleFromGit(options.dataDir, options.registryDir, {
+          gitUrl: body.gitUrl,
+          ref: body.ref,
+          subDir: body.subDir,
+        });
+        return reply.code(201).send({ module: mod });
+      }
+      const rawMeta = body.meta;
+      if (!rawMeta) {
+        return reply.code(400).send({ error: "请提供 module-meta.json 内容" });
+      }
+      const mod = await installCommunityModuleFromJson(options.dataDir, options.registryDir, rawMeta);
+      return reply.code(201).send({ module: mod });
+    } catch (err) {
+      if (err instanceof MarketplaceError) {
+        return reply.code(err.status).send({ error: err.message });
+      }
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.delete("/api/studio/v1/modules/:name", async (req, reply) => {
+    const { name } = req.params as { name: string };
+    try {
+      const usage = await collectSceneModuleUsage();
+      const usedBy = usage.filter((u) => u.enabledModules.includes(name)).map((u) => u.id);
+      await uninstallCommunityModule(options.dataDir, options.registryDir, name, usedBy);
+      return { ok: true };
+    } catch (err) {
+      if (err instanceof MarketplaceError) {
+        return reply.code(err.status).send({ error: err.message });
+      }
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.get("/api/studio/v1/blueprints", async () => {
+    const builtin = listBlueprints().map((bp) => ({ ...bp, origin: "builtin" as const }));
+    const community = (await listCommunityBlueprints(options.dataDir)).map((rec) => rec.meta);
+    return { blueprints: [...builtin, ...community] };
+  });
+
+  app.post("/api/studio/v1/blueprints/install", async (req, reply) => {
+    const body = (req.body ?? {}) as {
+      mode?: "url" | "json";
+      url?: string;
+      id?: string;
+      name?: string;
+      tagline?: string;
+      description?: string;
+      accent?: "teal" | "emerald" | "amber" | "vermilion";
+      bundle?: SerializedSceneBundle | { bundle: SerializedSceneBundle };
+    };
+    try {
+      const registry = await getRegistry();
+      const reservedIds = getBuiltinBlueprintIds();
+      if (body.mode === "url" || (!body.mode && body.url)) {
+        if (!body.url?.trim()) {
+          return reply.code(400).send({ error: "请填写蓝图 JSON 地址" });
+        }
+        const rec = await installCommunityBlueprintFromUrl(
+          options.dataDir,
+          body.url,
+          registry,
+          reservedIds,
+          sourceFetch,
+        );
+        return reply.code(201).send({ blueprint: rec.meta });
+      }
+      const raw = body.bundle;
+      if (!raw || typeof raw !== "object") {
+        return reply.code(400).send({ error: "请提供场景蓝图 JSON 内容" });
+      }
+      const serialized = ("bundle" in raw && raw.bundle && typeof raw.bundle === "object"
+        ? raw.bundle
+        : raw) as SerializedSceneBundle;
+      const rec = await saveCommunityBlueprint(
+        options.dataDir,
+        {
+          id: body.id,
+          name: body.name || serialized.site?.SITE?.name || "社区蓝图",
+          tagline: body.tagline,
+          description: body.description,
+          accent: body.accent,
+          bundle: serialized,
+        },
+        registry,
+        reservedIds,
+      );
+      return reply.code(201).send({ blueprint: rec.meta });
+    } catch (err) {
+      if (err instanceof MarketplaceError) {
+        return reply.code(err.status).send({ error: err.message });
+      }
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/studio/v1/scenes/:id/save-blueprint", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = (req.body ?? {}) as {
+      blueprintId?: string;
+      name?: string;
+      tagline?: string;
+      description?: string;
+      accent?: "teal" | "emerald" | "amber" | "vermilion";
+    };
+    const [scene, draft, registry] = await Promise.all([
+      store.getScene(id),
+      store.getDraft(id),
+      getRegistry(),
+    ]);
+    if (!scene || !draft) return reply.code(404).send({ error: "Scene not found" });
+
+    try {
+      const rec = await saveCommunityBlueprint(
+        options.dataDir,
+        {
+          id: body.blueprintId,
+          name: body.name?.trim() || `${scene.displayName} 蓝图`,
+          tagline: body.tagline,
+          description: body.description,
+          accent: body.accent,
+          savedFromSceneId: scene.id,
+          bundle: structuredClone(draft.bundle),
+        },
+        registry,
+        getBuiltinBlueprintIds(),
+      );
+      return reply.code(201).send({ blueprint: rec.meta });
+    } catch (err) {
+      if (err instanceof MarketplaceError) {
+        return reply.code(err.status).send({ error: err.message });
+      }
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.delete("/api/studio/v1/blueprints/:blueprintId", async (req, reply) => {
+    const { blueprintId } = req.params as { blueprintId: string };
+    try {
+      await deleteCommunityBlueprint(options.dataDir, blueprintId, getBuiltinBlueprintIds());
+      return { ok: true };
+    } catch (err) {
+      if (err instanceof MarketplaceError) {
+        return reply.code(err.status).send({ error: err.message });
+      }
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
 
   app.get("/api/studio/v1/scenes", async () => {
     const [scenes, registry] = await Promise.all([store.listScenes(), getRegistry()]);
@@ -463,13 +921,30 @@ export async function createControlServer(options: ControlServerOptions): Promis
         return reply.code(400).send({ error: "blueprintId is required for blueprint mode" });
       }
       try {
-        bundle = createBundleFromBlueprint(blueprintId, {
-          sceneId,
-          domain,
-          name: body.name?.trim(),
-          subject: body.subject?.trim(),
-          engineVersion: body.engineVersion?.trim() || "1.0.0",
-        });
+        const communityBp = await getCommunityBlueprint(options.dataDir, blueprintId);
+        if (communityBp) {
+          bundle = deserializeBundle(structuredClone(communityBp.bundle));
+          bundle.manifest.sceneId = sceneId;
+          bundle.manifest.domain = domain;
+          bundle.manifest.engineVersion = body.engineVersion?.trim() || bundle.manifest.engineVersion || "1.0.0";
+          if (body.name?.trim()) {
+            bundle.site.SITE.name = body.name.trim();
+            bundle.site.SITE.organization = { ...bundle.site.SITE.organization, name: body.name.trim() };
+          }
+          if (body.subject?.trim()) {
+            bundle.site.SITE.subject = body.subject.trim();
+          }
+          bundle.site.SITE.defaultUrl = `https://${domain}`;
+          bundle.site.SITE.mcpPrefix = sceneId.replace(/[^a-z0-9]/g, "") || "myhot";
+        } else {
+          bundle = createBundleFromBlueprint(blueprintId, {
+            sceneId,
+            domain,
+            name: body.name?.trim(),
+            subject: body.subject?.trim(),
+            engineVersion: body.engineVersion?.trim() || "1.0.0",
+          });
+        }
       } catch (err) {
         return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
       }
@@ -1004,8 +1479,121 @@ export async function createControlServer(options: ControlServerOptions): Promis
       sources = sources.filter((s) => idSet.has(s.id));
     }
 
-    const report = await checkSourcesHealth(sources);
+    const report = await checkSourcesHealth(sources, { fetchImpl: sourceFetch });
     return { report };
+  });
+
+  app.post("/api/studio/v1/scenes/:id/sources/discover", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = (req.body ?? {}) as {
+      topic?: string;
+      keywords?: string;
+      probeHealth?: boolean;
+      limit?: number;
+    };
+    const draft = await store.getDraft(id);
+    if (!draft) return reply.code(404).send({ error: "Scene not found" });
+
+    const apiKey = process.env.LLM_API_KEY?.trim();
+    const baseUrl = process.env.LLM_BASE_URL?.trim();
+    const model = process.env.LLM_MODEL?.trim();
+
+    const report = await discoverSourcesForScene({
+      topic: body.topic?.trim() || draft.bundle.site.SITE.subject || draft.bundle.site.SITE.name || "科技",
+      keywords: body.keywords?.trim(),
+      existingSources: draft.bundle.sources?.sources ?? [],
+      probeHealth: body.probeHealth !== false,
+      limit: body.limit,
+      llm: apiKey && baseUrl && model ? { apiKey, baseUrl, model } : null,
+      fetchImpl: sourceFetch,
+    });
+    return { report };
+  });
+
+  app.get("/api/studio/v1/scenes/:id/sources/patrol", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const scene = await store.getScene(id);
+    if (!scene) return reply.code(404).send({ error: "Scene not found" });
+    const patrol = await store.getSourcePatrol(id);
+    return { patrol };
+  });
+
+  app.put("/api/studio/v1/scenes/:id/sources/patrol", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const scene = await store.getScene(id);
+    if (!scene) return reply.code(404).send({ error: "Scene not found" });
+
+    const body = (req.body ?? {}) as Partial<SourcePatrolConfig>;
+    const current = await store.getSourcePatrol(id);
+    const next: SourcePatrolConfig = {
+      ...current,
+      enabled: typeof body.enabled === "boolean" ? body.enabled : current.enabled,
+      intervalHours:
+        typeof body.intervalHours === "number" && Number.isFinite(body.intervalHours)
+          ? Math.max(1, Math.min(168, Math.floor(body.intervalHours)))
+          : current.intervalHours,
+      failThreshold:
+        typeof body.failThreshold === "number" && Number.isFinite(body.failThreshold)
+          ? Math.max(1, Math.min(20, Math.floor(body.failThreshold)))
+          : current.failThreshold,
+      autoQuarantine: typeof body.autoQuarantine === "boolean" ? body.autoQuarantine : current.autoQuarantine,
+      updatedAt: new Date().toISOString(),
+    };
+    await store.saveSourcePatrol(next);
+    return { patrol: next };
+  });
+
+  app.post("/api/studio/v1/scenes/:id/sources/patrol/run", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = (req.body ?? {}) as { quarantineNow?: boolean };
+    const result = await runSourcePatrol(id, Boolean(body.quarantineNow));
+    if (!result) return reply.code(404).send({ error: "Scene not found" });
+    return result;
+  });
+
+  app.post("/api/studio/v1/scenes/:id/prompts/compare", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = (req.body ?? {}) as {
+      promptName?: string;
+      baselineContent?: string;
+      candidateContent?: string;
+      sampleTitle?: string;
+      sampleBody?: string;
+      sampleTier?: string;
+    };
+    const promptName = body.promptName?.trim();
+    const sampleTitle = body.sampleTitle?.trim();
+    if (!promptName) return reply.code(400).send({ error: "promptName is required" });
+    if (!sampleTitle) return reply.code(400).send({ error: "sampleTitle is required" });
+    if (typeof body.candidateContent !== "string") {
+      return reply.code(400).send({ error: "candidateContent is required" });
+    }
+
+    const draft = await store.getDraft(id);
+    if (!draft) return reply.code(404).send({ error: "Scene not found" });
+
+    const apiKey = process.env.LLM_API_KEY?.trim();
+    const baseUrl = process.env.LLM_BASE_URL?.trim();
+    const model = process.env.LLM_MODEL?.trim();
+
+    try {
+      const comparison = await comparePromptVariants({
+        promptName,
+        prompts: draft.bundle.prompts ?? {},
+        baselineContent: body.baselineContent,
+        candidateContent: body.candidateContent,
+        siteName: draft.bundle.site.SITE.name,
+        subject: draft.bundle.site.SITE.subject,
+        thresholds: draft.bundle.selection?.thresholds ?? { T1: 60, T1_5: 65, T2: 75 },
+        sampleTitle,
+        sampleBody: body.sampleBody ?? "",
+        sampleTier: body.sampleTier,
+        llm: apiKey && baseUrl && model ? { apiKey, baseUrl, model } : null,
+      });
+      return { comparison };
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
   });
 
   app.post("/api/studio/v1/scenes/:id/prompts/test", async (req, reply) => {
@@ -1135,6 +1723,271 @@ export async function createControlServer(options: ControlServerOptions): Promis
     const ok = await store.deleteHost(hostId);
     if (!ok) return reply.code(400).send({ error: "Host not found or cannot delete default local host" });
     return { ok: true };
+  });
+
+  // ── v3.1: Multi-channel Distribution & Operational Alerts ───────────────────
+
+  app.get("/api/studio/v1/channels", async () => {
+    const channels = await store.listChannels();
+    return { channels: channels.map(safeChannelView) };
+  });
+
+  app.post("/api/studio/v1/channels", async (req, reply) => {
+    const body = (req.body ?? {}) as {
+      id?: string;
+      name?: string;
+      kind?: ChannelKind;
+      enabled?: boolean;
+      target?: string;
+      secret?: string;
+      clearSecret?: boolean;
+      chatId?: string;
+    };
+
+    const kind = body.kind;
+    if (!kind || !VALID_CHANNEL_KINDS.has(kind)) {
+      return reply.code(400).send({ error: "无效的通道类型" });
+    }
+    const name = body.name?.trim();
+    if (!name) {
+      return reply.code(400).send({ error: "请填写通道名称" });
+    }
+
+    const existing = body.id?.trim() ? await store.getChannel(body.id.trim()) : null;
+    if (body.id?.trim() && !existing) {
+      return reply.code(404).send({ error: "Channel not found" });
+    }
+
+    const rawTarget = body.target?.trim() ?? "";
+    if (!existing && !rawTarget) {
+      return reply.code(400).send({ error: kind === "telegram" ? "请填写 Bot Token" : "请填写 Webhook 地址" });
+    }
+    if (kind !== "telegram" && rawTarget && !/^https?:\/\//i.test(rawTarget)) {
+      return reply.code(400).send({ error: "Webhook 地址必须以 http:// 或 https:// 开头" });
+    }
+    const chatId = body.chatId !== undefined ? body.chatId.trim() : existing?.chatId ?? "";
+    if (kind === "telegram" && !chatId) {
+      return reply.code(400).send({ error: "Telegram 通道必须填写 Chat ID" });
+    }
+
+    const now = new Date().toISOString();
+    const targetEncrypted = rawTarget ? encryptSecret(rawTarget, masterKey) : existing!.targetEncrypted;
+    const maskedTarget = rawTarget ? maskChannelTarget(kind, rawTarget) : existing!.maskedTarget;
+
+    let secretEncrypted = existing?.secretEncrypted;
+    if (body.clearSecret) {
+      secretEncrypted = undefined;
+    } else if (body.secret?.trim()) {
+      secretEncrypted = encryptSecret(body.secret.trim(), masterKey);
+    }
+
+    const record: NotificationChannelRecord = {
+      id: existing?.id ?? `ch_${randomUUID().slice(0, 10)}`,
+      name,
+      kind,
+      enabled: body.enabled ?? existing?.enabled ?? true,
+      targetEncrypted,
+      ...(secretEncrypted ? { secretEncrypted } : {}),
+      ...(kind === "telegram" ? { chatId } : {}),
+      maskedTarget,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+    };
+
+    await store.saveChannel(record);
+    return reply.code(existing ? 200 : 201).send({ channel: safeChannelView(record) });
+  });
+
+  app.delete("/api/studio/v1/channels/:channelId", async (req, reply) => {
+    const { channelId } = req.params as { channelId: string };
+    const ok = await store.deleteChannel(channelId);
+    if (!ok) return reply.code(404).send({ error: "Channel not found" });
+    return { ok: true };
+  });
+
+  app.post("/api/studio/v1/channels/:channelId/test", async (req, reply) => {
+    const { channelId } = req.params as { channelId: string };
+    const channel = await store.getChannel(channelId);
+    if (!channel) return reply.code(404).send({ error: "Channel not found" });
+
+    const message: NotificationMessage = {
+      event: "channel.test",
+      category: "test",
+      severity: "info",
+      title: "AIHOT Studio 通道连通性测试",
+      summary: `通道「${channel.name}」配置正常，已准备就绪接收日报精选与运维告警。`,
+      items: [
+        { title: "多场景日报与精选推送", summary: "支持每日定时发送或手动预览后立即推送。" },
+        { title: "主动运维告警", summary: "覆盖实例异常、信源死链与 24h 模型费用超限。" },
+      ],
+      timestamp: new Date().toISOString(),
+    };
+
+    const result = await sendNotification(channel, masterKey, message, notifyFetch);
+    await store.appendDeliveryLog({
+      id: `dl_${randomUUID().slice(0, 12)}`,
+      category: "test",
+      channelId: channel.id,
+      channelName: channel.name,
+      channelKind: channel.kind,
+      title: message.title,
+      status: result.ok ? "ok" : "failed",
+      ...(result.error ? { error: result.error } : {}),
+      summary: message.summary,
+      createdAt: new Date().toISOString(),
+    });
+    return { ok: result.ok, ...(result.error ? { error: result.error } : {}) };
+  });
+
+  app.get("/api/studio/v1/alerts/rules", async () => {
+    const rules = await store.getAlertRules();
+    return { rules };
+  });
+
+  app.put("/api/studio/v1/alerts/rules", async (req) => {
+    const body = (req.body ?? {}) as Partial<AlertRulesConfig>;
+    const current = await store.getAlertRules();
+    const next: AlertRulesConfig = {
+      enabled: typeof body.enabled === "boolean" ? body.enabled : current.enabled,
+      channelIds: Array.isArray(body.channelIds)
+        ? body.channelIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+        : current.channelIds,
+      cooldownMinutes:
+        typeof body.cooldownMinutes === "number" && Number.isFinite(body.cooldownMinutes)
+          ? Math.max(0, Math.min(1440, Math.floor(body.cooldownMinutes)))
+          : current.cooldownMinutes,
+      onInstanceFailed: typeof body.onInstanceFailed === "boolean" ? body.onInstanceFailed : current.onInstanceFailed,
+      failingSourcesThreshold:
+        typeof body.failingSourcesThreshold === "number" && Number.isFinite(body.failingSourcesThreshold)
+          ? Math.max(0, Math.floor(body.failingSourcesThreshold))
+          : current.failingSourcesThreshold,
+      dailyCostLimitUsd:
+        typeof body.dailyCostLimitUsd === "number" && Number.isFinite(body.dailyCostLimitUsd)
+          ? Math.max(0, Number(body.dailyCostLimitUsd.toFixed(4)))
+          : current.dailyCostLimitUsd,
+      updatedAt: new Date().toISOString(),
+    };
+    await store.saveAlertRules(next);
+    return { rules: next };
+  });
+
+  app.post("/api/studio/v1/alerts/check", async (req) => {
+    const body = (req.body ?? {}) as { ignoreCooldown?: boolean };
+    return runAlertsCheck(Boolean(body.ignoreCooldown));
+  });
+
+  app.get("/api/studio/v1/delivery/logs", async (req) => {
+    const query = (req.query ?? {}) as { sceneId?: string; limit?: string };
+    const limit = Number(query.limit ?? "50");
+    const logs = await store.listDeliveryLogs({
+      ...(query.sceneId?.trim() ? { sceneId: query.sceneId.trim() } : {}),
+      ...(Number.isFinite(limit) ? { limit } : {}),
+    });
+    return { logs };
+  });
+
+  app.get("/api/studio/v1/scenes/:id/delivery", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const scene = await store.getScene(id);
+    if (!scene) return reply.code(404).send({ error: "Scene not found" });
+    const config = await store.getSceneDelivery(id);
+    return { config };
+  });
+
+  app.put("/api/studio/v1/scenes/:id/delivery", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const scene = await store.getScene(id);
+    if (!scene) return reply.code(404).send({ error: "Scene not found" });
+
+    const body = (req.body ?? {}) as Partial<SceneDeliveryConfig>;
+    const current = await store.getSceneDelivery(id);
+    const mode = body.mode && VALID_DELIVERY_MODES.has(body.mode) ? body.mode : current.mode;
+    const scheduleTime =
+      typeof body.scheduleTime === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(body.scheduleTime.trim())
+        ? body.scheduleTime.trim()
+        : current.scheduleTime;
+
+    const next: SceneDeliveryConfig = {
+      sceneId: id,
+      enabled: typeof body.enabled === "boolean" ? body.enabled : current.enabled,
+      channelIds: Array.isArray(body.channelIds)
+        ? body.channelIds.filter((cid): cid is string => typeof cid === "string" && cid.trim().length > 0)
+        : current.channelIds,
+      mode,
+      maxItems:
+        typeof body.maxItems === "number" && Number.isFinite(body.maxItems)
+          ? Math.max(1, Math.min(25, Math.floor(body.maxItems)))
+          : current.maxItems,
+      scheduleEnabled: typeof body.scheduleEnabled === "boolean" ? body.scheduleEnabled : current.scheduleEnabled,
+      scheduleTime,
+      ...(current.lastSentDate ? { lastSentDate: current.lastSentDate } : {}),
+      updatedAt: new Date().toISOString(),
+    };
+    await store.saveSceneDelivery(next);
+    return { config: next };
+  });
+
+  app.post("/api/studio/v1/scenes/:id/delivery/preview", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const scene = await store.getScene(id);
+    if (!scene) return reply.code(404).send({ error: "Scene not found" });
+
+    const body = (req.body ?? {}) as { mode?: DeliveryMode; maxItems?: number };
+    const saved = await store.getSceneDelivery(id);
+    const mode = body.mode && VALID_DELIVERY_MODES.has(body.mode) ? body.mode : saved.mode;
+    const maxItems =
+      typeof body.maxItems === "number" && Number.isFinite(body.maxItems)
+        ? Math.max(1, Math.min(25, Math.floor(body.maxItems)))
+        : saved.maxItems;
+
+    try {
+      const [dbCtx, hb] = await Promise.all([resolveSceneDbContext(scene), store.getHeartbeat(id)]);
+      const digest = await collectSceneDigest(scene, dbCtx.databaseUrl, dbCtx.pgContainer, {
+        mode,
+        maxItems,
+        siteUrl: hb?.siteUrl,
+      });
+      return { digest };
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/studio/v1/scenes/:id/delivery/send", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const scene = await store.getScene(id);
+    if (!scene) return reply.code(404).send({ error: "Scene not found" });
+
+    const body = (req.body ?? {}) as { mode?: DeliveryMode; maxItems?: number; channelIds?: string[] };
+    const saved = await store.getSceneDelivery(id);
+    const mode = body.mode && VALID_DELIVERY_MODES.has(body.mode) ? body.mode : saved.mode;
+    const maxItems =
+      typeof body.maxItems === "number" && Number.isFinite(body.maxItems)
+        ? Math.max(1, Math.min(25, Math.floor(body.maxItems)))
+        : saved.maxItems;
+    const channelIds =
+      Array.isArray(body.channelIds) && body.channelIds.length > 0 ? body.channelIds : saved.channelIds;
+
+    if (channelIds.length === 0) {
+      return reply.code(400).send({ error: "请至少选择一个推送通道" });
+    }
+
+    try {
+      const [dbCtx, hb] = await Promise.all([resolveSceneDbContext(scene), store.getHeartbeat(id)]);
+      const digest = await collectSceneDigest(scene, dbCtx.databaseUrl, dbCtx.pgContainer, {
+        mode,
+        maxItems,
+        siteUrl: hb?.siteUrl,
+      });
+      const outcome = await dispatchToChannels(channelIds, digest.message, {
+        category: "digest",
+        sceneId: scene.id,
+        sceneName: scene.displayName,
+      });
+      return { digest, ...outcome };
+    } catch (err) {
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
   });
 
   // ── Sidecar Protocol API (/api/sidecar/v1/*) ────────────────────────────────

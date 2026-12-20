@@ -62,7 +62,7 @@ export function buildCockpitQuerySql(): string {
 )::text;`;
 }
 
-async function defaultQueryRunner(databaseUrl: string, sql: string, pgContainer?: string): Promise<string> {
+export async function defaultQueryRunner(databaseUrl: string, sql: string, pgContainer?: string): Promise<string> {
   if (pgContainer?.trim()) {
     const containerUrl = databaseUrl.replace("@localhost:", "@127.0.0.1:");
     const { stdout } = await execFileAsync("docker", ["exec", pgContainer.trim(), "psql", containerUrl, "-tA", "-c", sql]);

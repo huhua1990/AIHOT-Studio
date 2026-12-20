@@ -1,0 +1,40 @@
+{
+  "name": "anime-calendar",
+  "packageName": "@aihot/anime-calendar",
+  "version": "1.0.0",
+  "displayName": "新番放送日历",
+  "description": "按季度追踪动画新番放送排期、制作公司、首播时间与口碑热度变化",
+  "engineCompat": ">=1.0.0",
+  "entries": {
+    "module": "@aihot/anime-calendar/module",
+    "server": "@aihot/anime-calendar/server",
+    "web": "@aihot/anime-calendar/web"
+  },
+  "exports": {
+    "module": "animeCalendarModule",
+    "server": "animeCalendarServerModule",
+    "web": "animeCalendarWebModule"
+  },
+  "envKeys": [],
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "season": {
+        "type": "string",
+        "description": "目标季度（如 2026-Q4 / 2027-Q1）",
+        "default": "2026-Q4"
+      },
+      "region": {
+        "type": "string",
+        "description": "放送地区（JP / CN / GLOBAL）",
+        "default": "GLOBAL"
+      },
+      "syncCron": {
+        "type": "string",
+        "description": "放送表同步 Cron 表达式（Asia/Shanghai）",
+        "default": "0 */6 * * *"
+      }
+    },
+    "required": []
+  }
+}

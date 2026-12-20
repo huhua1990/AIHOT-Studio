@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { studioApi, type PromptTestResult, type SerializedSceneBundle } from "../api.ts";
+import { studioApi, type PromptCompareResult, type PromptTestResult, type SerializedSceneBundle } from "../api.ts";
 import { IconPlus, IconSpark, InfoTip, OptionalSection } from "./ui.tsx";
 
 export interface PromptsTabProps {
@@ -30,6 +30,12 @@ export function PromptsTab({ sceneId, bundle, onChange, onNotify }: PromptsTabPr
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<PromptTestResult | null>(null);
   const [showExpanded, setShowExpanded] = useState(false);
+
+  // A/B compare modal state
+  const [abOpen, setAbOpen] = useState(false);
+  const [abCandidate, setAbCandidate] = useState("");
+  const [abRunning, setAbRunning] = useState(false);
+  const [abResult, setAbResult] = useState<PromptCompareResult | null>(null);
 
   const filteredNames = useMemo(() => {
     const q = filter.trim().toLowerCase();
@@ -78,6 +84,44 @@ export function PromptsTab({ sceneId, bundle, onChange, onNotify }: PromptsTabPr
     } finally {
       setTesting(false);
     }
+  }
+
+  function openAbModal() {
+    if (!activeName) return;
+    setAbCandidate(content);
+    setAbResult(null);
+    setAbOpen(true);
+  }
+
+  async function runAbCompare() {
+    if (!activeName || !sampleTitle.trim()) return;
+    setAbRunning(true);
+    try {
+      const res = await studioApi.comparePrompt(sceneId, {
+        promptName: activeName,
+        baselineContent: content,
+        candidateContent: abCandidate,
+        sampleTitle: sampleTitle.trim(),
+        sampleBody: sampleBody.trim(),
+        sampleTier,
+      });
+      setAbResult(res.comparison);
+      onNotify("A/B 双栏对比评测完成");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setAbRunning(false);
+    }
+  }
+
+  function adoptCandidate() {
+    if (!activeName) return;
+    onChange({
+      ...bundle,
+      prompts: { ...bundle.prompts, [activeName]: abCandidate },
+    });
+    setAbOpen(false);
+    onNotify(`已采纳候选版本 B 写入「${activeName}」草稿`);
   }
 
   return (
@@ -133,7 +177,15 @@ export function PromptsTab({ sceneId, bundle, onChange, onNotify }: PromptsTabPr
                 }
               />
             </div>
-            <div className="chip-row">
+            <div className="chip-row" style={{ flexWrap: "nowrap" }}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={!activeName}
+                onClick={openAbModal}
+              >
+                A/B 对比
+              </button>
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
@@ -298,6 +350,164 @@ export function PromptsTab({ sceneId, bundle, onChange, onNotify }: PromptsTabPr
                 </div>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {abOpen && (
+        <div className="modal-backdrop" onClick={() => setAbOpen(false)}>
+          <div className="modal modal-flex modal-wide" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header" style={{ flexShrink: 0 }}>
+              <div className="title-with-tip">
+                <h2>提示词 A/B 对比 · {activeName}</h2>
+                <InfoTip content="左侧为当前草稿版本 A（基准），右侧为候选版本 B（可自由调整）。点击「运行 A/B 对比」后可直观查看 Token 消耗、模拟评分与入选判定变化，确认更优后一键采纳写入草稿。" />
+              </div>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setAbOpen(false)}>
+                关闭
+              </button>
+            </div>
+
+            <div className="ab-scroll-body">
+              <div className="form-grid" style={{ gap: 10 }}>
+                <div className="field">
+                  <label>测试样例标题</label>
+                  <input
+                    className="input"
+                    value={sampleTitle}
+                    onChange={(e) => setSampleTitle(e.target.value)}
+                    placeholder="输入待评测资讯标题"
+                  />
+                </div>
+                <div className="field">
+                  <label>信源分级</label>
+                  <select className="select" value={sampleTier} onChange={(e) => setSampleTier(e.target.value)}>
+                    <option value="T1">T1 官方一手</option>
+                    <option value="T1_5">T1.5 准官方</option>
+                    <option value="T2">T2 媒体与个人</option>
+                  </select>
+                </div>
+                <div className="field full">
+                  <label>测试样例正文</label>
+                  <textarea
+                    className="textarea"
+                    style={{ minHeight: 62, fontFamily: "var(--sans)" }}
+                    value={sampleBody}
+                    onChange={(e) => setSampleBody(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="ab-grid">
+                <div className="field">
+                  <label>
+                    版本 A · 当前草稿（基准）
+                    <span className="badge badge-neutral">只读</span>
+                  </label>
+                  <textarea className="textarea" style={{ minHeight: 190 }} value={content} readOnly />
+                </div>
+                <div className="field">
+                  <label>
+                    版本 B · 候选方案（实验）
+                    <span className="badge badge-teal">可编辑</span>
+                  </label>
+                  <textarea
+                    className="textarea"
+                    style={{ minHeight: 190 }}
+                    value={abCandidate}
+                    onChange={(e) => setAbCandidate(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              {abResult && (
+                <div className="section-stack" style={{ gap: 10 }}>
+                  <div className={`callout ${abResult.delta.decisionChanged ? "warn" : "ok"}`}>
+                    <div className="ab-delta-bar">
+                      <span>
+                        Token 变化：
+                        <strong>
+                          {abResult.delta.tokensDelta >= 0 ? "+" : ""}
+                          {abResult.delta.tokensDelta}
+                        </strong>
+                      </span>
+                      {abResult.delta.scoreDelta !== null && (
+                        <span>
+                          评分变化：
+                          <strong>
+                            {abResult.delta.scoreDelta >= 0 ? "+" : ""}
+                            {abResult.delta.scoreDelta}
+                          </strong>
+                        </span>
+                      )}
+                      <span>
+                        入选判定：
+                        <strong>{abResult.delta.decisionChanged ? "已发生翻转" : "保持一致"}</strong>
+                      </span>
+                      <span>
+                        模式：<strong>{abResult.baseline.mode === "llm" ? "大模型实测" : "本地模拟"}</strong>
+                      </span>
+                    </div>
+                  </div>
+                  <div className="ab-grid">
+                    <div className="ab-result-card">
+                      <div className="row-between" style={{ marginBottom: 6 }}>
+                        <strong style={{ fontSize: 13 }}>版本 A 输出</strong>
+                        <div className="chip-row" style={{ gap: 5 }}>
+                          <span className="badge badge-neutral">{abResult.baseline.estimatedTokens} tok</span>
+                          {abResult.baseline.simulatedScore !== undefined && (
+                            <span className={`badge ${abResult.baseline.wouldSelect ? "badge-L1" : "badge-L2"}`}>
+                              {abResult.baseline.simulatedScore}分 · {abResult.baseline.wouldSelect ? "入选" : "淘汰"}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <pre className="code-block" style={{ whiteSpace: "pre-wrap", maxHeight: 180, overflowY: "auto" }}>
+                        {abResult.baseline.output}
+                      </pre>
+                    </div>
+                    <div className="ab-result-card is-candidate">
+                      <div className="row-between" style={{ marginBottom: 6 }}>
+                        <strong style={{ fontSize: 13 }}>版本 B 输出</strong>
+                        <div className="chip-row" style={{ gap: 5 }}>
+                          <span className="badge badge-teal">{abResult.candidate.estimatedTokens} tok</span>
+                          {abResult.candidate.simulatedScore !== undefined && (
+                            <span className={`badge ${abResult.candidate.wouldSelect ? "badge-L1" : "badge-L2"}`}>
+                              {abResult.candidate.simulatedScore}分 · {abResult.candidate.wouldSelect ? "入选" : "淘汰"}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <pre className="code-block" style={{ whiteSpace: "pre-wrap", maxHeight: 180, overflowY: "auto" }}>
+                        {abResult.candidate.output}
+                      </pre>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="modal-actions" style={{ flexShrink: 0, marginTop: 14 }}>
+              <button type="button" className="btn" onClick={() => setAbOpen(false)}>
+                关闭
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={abRunning || !sampleTitle.trim()}
+                onClick={() => void runAbCompare()}
+              >
+                <IconSpark size={13} />
+                {abRunning ? "评测中…" : "运行 A/B 对比"}
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={abCandidate === content}
+                onClick={adoptCandidate}
+              >
+                采纳版本 B 写入草稿
+              </button>
+            </div>
           </div>
         </div>
       )}

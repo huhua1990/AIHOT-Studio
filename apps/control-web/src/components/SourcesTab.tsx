@@ -1,6 +1,13 @@
-import { useMemo, useState } from "react";
-import { studioApi, type SerializedSceneBundle, type SourceDef, type SourceHealthReport } from "../api.ts";
-import { IconPlus, InfoTip, OptionalSection } from "./ui.tsx";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  studioApi,
+  type SerializedSceneBundle,
+  type SourceDef,
+  type SourceDiscoveryReport,
+  type SourceHealthReport,
+  type SourcePatrolConfig,
+} from "../api.ts";
+import { IconPlus, IconSpark, InfoTip, OptionalSection } from "./ui.tsx";
 
 export interface SourcesTabProps {
   sceneId: string;
@@ -62,6 +69,32 @@ export function SourcesTab({ sceneId, bundle, onChange, onNotify }: SourcesTabPr
   const [configText, setConfigText] = useState("{}");
   const [isNew, setIsNew] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+
+  // AI Source Discovery state
+  const [discoverOpen, setDiscoverOpen] = useState(false);
+  const [discoverTopic, setDiscoverTopic] = useState(bundle.site.SITE.subject || "");
+  const [discoverKeywords, setDiscoverKeywords] = useState("");
+  const [discovering, setDiscovering] = useState(false);
+  const [discoverReport, setDiscoverReport] = useState<SourceDiscoveryReport | null>(null);
+  const [selectedDiscoverIds, setSelectedDiscoverIds] = useState<Set<string>>(new Set());
+
+  // Auto-patrol state
+  const [patrol, setPatrol] = useState<SourcePatrolConfig | null>(null);
+  const [savingPatrol, setSavingPatrol] = useState(false);
+  const [runningPatrol, setRunningPatrol] = useState(false);
+
+  const loadPatrol = useCallback(async () => {
+    try {
+      const res = await studioApi.getSourcePatrol(sceneId);
+      setPatrol(res.patrol);
+    } catch {
+      // Keep sources tab functional even if patrol API is unavailable.
+    }
+  }, [sceneId]);
+
+  useEffect(() => {
+    void loadPatrol();
+  }, [loadPatrol]);
 
   const sources = bundle.sources.sources ?? [];
 
@@ -144,6 +177,112 @@ export function SourcesTab({ sceneId, bundle, onChange, onNotify }: SourcesTabPr
     });
   }
 
+  function silenceFailedSources() {
+    if (!healthReport) return;
+    const failedIds = new Set(healthReport.results.filter((r) => r.status === "failed").map((r) => r.id));
+    if (failedIds.size === 0) return;
+    const nextList = sources.map((s) => (failedIds.has(s.id) ? { ...s, enabled: false } : s));
+    onChange({
+      ...bundle,
+      sources: { ...bundle.sources, sources: nextList },
+    });
+    onNotify(`已静默停用 ${failedIds.size} 个失败信源，记得保存草稿并发布生效`);
+  }
+
+  function openDiscoverModal() {
+    setDiscoverTopic(bundle.site.SITE.subject || bundle.site.SITE.name || "");
+    setDiscoverKeywords("");
+    setDiscoverReport(null);
+    setSelectedDiscoverIds(new Set());
+    setDiscoverOpen(true);
+  }
+
+  async function runDiscover() {
+    setDiscovering(true);
+    try {
+      const res = await studioApi.discoverSources(sceneId, {
+        topic: discoverTopic.trim() || bundle.site.SITE.subject || "科技",
+        keywords: discoverKeywords.trim(),
+        probeHealth: true,
+        limit: 8,
+      });
+      setDiscoverReport(res.report);
+      const healthyIds = new Set(
+        res.report.candidates
+          .filter((c) => c.health?.status === "healthy")
+          .map((c) => c.source.id),
+      );
+      setSelectedDiscoverIds(healthyIds);
+      onNotify(
+        `发现 ${res.report.candidates.length} 个候选源（${healthyIds.size} 个连通健康已预选）`,
+      );
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : String(e), true);
+    } finally {
+      setDiscovering(false);
+    }
+  }
+
+  function toggleDiscoverPick(id: string) {
+    setSelectedDiscoverIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function importDiscoveredSources() {
+    if (!discoverReport || selectedDiscoverIds.size === 0) return;
+    const existingIds = new Set(sources.map((s) => s.id.toLowerCase()));
+    const toAdd = discoverReport.candidates
+      .filter((c) => selectedDiscoverIds.has(c.source.id) && !existingIds.has(c.source.id.toLowerCase()))
+      .map((c) => c.source);
+    if (toAdd.length === 0) {
+      onNotify("所选信源已存在于当前列表中");
+      return;
+    }
+    onChange({
+      ...bundle,
+      sources: { ...bundle.sources, sources: [...sources, ...toAdd] },
+    });
+    setDiscoverOpen(false);
+    onNotify(`已一键入库 ${toAdd.length} 个新信源，记得保存草稿`);
+  }
+
+  async function savePatrolConfig() {
+    if (!patrol) return;
+    setSavingPatrol(true);
+    try {
+      const res = await studioApi.saveSourcePatrol(sceneId, patrol);
+      setPatrol(res.patrol);
+      onNotify("自动巡检配置已保存");
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : String(e), true);
+    } finally {
+      setSavingPatrol(false);
+    }
+  }
+
+  async function triggerPatrolNow() {
+    setRunningPatrol(true);
+    try {
+      const res = await studioApi.runSourcePatrol(sceneId, false);
+      setHealthReport(res.report);
+      setPatrol(res.patrol);
+      onNotify(
+        res.quarantinedIds.length > 0
+          ? `巡检完成：已自动静默 ${res.quarantinedIds.length} 个连续失败死链`
+          : `巡检完成：健康 ${res.report.healthy} · 失败 ${res.report.failed}`,
+        res.report.failed > 0,
+      );
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : String(e), true);
+    } finally {
+      setRunningPatrol(false);
+    }
+  }
+
   return (
     <div className="section-stack">
       <div className="card">
@@ -156,14 +295,22 @@ export function SourcesTab({ sceneId, bundle, onChange, onNotify }: SourcesTabPr
             />
             <span className="badge badge-L1">热同步 L1</span>
           </div>
-          <div className="chip-row">
+          <div className="chip-row" style={{ flexWrap: "nowrap" }}>
             <input
               className="input"
-              style={{ width: 190 }}
-              placeholder="搜索标识 / 名称 / 类型…"
+              style={{ width: 170 }}
+              placeholder="搜索标识 / 名称…"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={openDiscoverModal}
+            >
+              <IconSpark size={13} />
+              AI 发现信源
+            </button>
             <button
               type="button"
               className="btn btn-sm"
@@ -196,14 +343,21 @@ export function SourcesTab({ sceneId, bundle, onChange, onNotify }: SourcesTabPr
               <span className="badge badge-L3">失败 {healthReport.failed}</span>
               <span className="badge badge-neutral">跳过 {healthReport.skipped}</span>
             </div>
-            <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, cursor: "pointer" }}>
-              <input
-                type="checkbox"
-                checked={onlyIssues}
-                onChange={(e) => setOnlyIssues(e.target.checked)}
-              />
-              仅看异常
-            </label>
+            <div className="chip-row">
+              {healthReport.failed > 0 && (
+                <button type="button" className="btn btn-sm" onClick={silenceFailedSources}>
+                  静默 {healthReport.failed} 个失败源
+                </button>
+              )}
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, cursor: "pointer", whiteSpace: "nowrap" }}>
+                <input
+                  type="checkbox"
+                  checked={onlyIssues}
+                  onChange={(e) => setOnlyIssues(e.target.checked)}
+                />
+                仅看异常
+              </label>
+            </div>
           </div>
         )}
 
@@ -292,15 +446,218 @@ export function SourcesTab({ sceneId, bundle, onChange, onNotify }: SourcesTabPr
       </div>
 
       <OptionalSection
-        title="默认抓取策略说明"
-        summary="新增信源时已预置以下默认策略，常规场景仅填写标识、名称、类型与抓取地址即可。"
+        title="自动巡检与死链治理"
+        summary="定时自动检测已启用信源的连通性，对连续失败达到阈值的死链自动静默停用，保持抓取队列高效干净。"
         items={[
-          { name: "抓取周期", desc: "默认每 60 分钟轮询一次" },
-          { name: "信源分级", desc: "默认按 T1 官方一手处理" },
-          { name: "参与模式", desc: "默认「精选编辑」，进入主精选流" },
-          { name: "全文展示", desc: "默认关闭，仅展示摘要与原文链接" },
+          {
+            name: "巡检状态",
+            desc: patrol?.enabled ? `每 ${patrol.intervalHours} 小时自动巡检` : "未启用（可手动巡检）",
+          },
+          {
+            name: "死链策略",
+            desc: patrol?.autoQuarantine
+              ? `连续失败 ${patrol.failThreshold} 次自动静默`
+              : `连续失败 ${patrol?.failThreshold ?? 3} 次仅记录`,
+          },
+          {
+            name: "最近巡检",
+            desc: patrol?.lastRunAt ? patrol.lastRunAt.replace("T", " ").slice(0, 19) : "尚未执行",
+          },
         ]}
-      />
+      >
+        {patrol && (
+          <div className="section-stack" style={{ gap: 14 }}>
+            <div className="row-between">
+              <label className="chip-check" style={{ fontWeight: 600 }}>
+                <input
+                  type="checkbox"
+                  checked={patrol.enabled}
+                  onChange={(e) => setPatrol({ ...patrol, enabled: e.target.checked })}
+                />
+                <span>开启本场景定时自动巡检</span>
+              </label>
+              <div className="chip-row" style={{ flexWrap: "nowrap" }}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={runningPatrol}
+                  onClick={() => void triggerPatrolNow()}
+                >
+                  {runningPatrol ? "巡检中…" : "立即巡检"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={savingPatrol}
+                  onClick={() => void savePatrolConfig()}
+                >
+                  {savingPatrol ? "保存中…" : "保存配置"}
+                </button>
+              </div>
+            </div>
+            <div className="form-grid">
+              <div className="field">
+                <label>巡检周期（小时）</label>
+                <input
+                  className="input mono"
+                  type="number"
+                  min={1}
+                  max={168}
+                  value={patrol.intervalHours}
+                  onChange={(e) => setPatrol({ ...patrol, intervalHours: Number(e.target.value) })}
+                />
+              </div>
+              <div className="field">
+                <label>连续失败静默阈值（次）</label>
+                <input
+                  className="input mono"
+                  type="number"
+                  min={1}
+                  max={20}
+                  value={patrol.failThreshold}
+                  onChange={(e) => setPatrol({ ...patrol, failThreshold: Number(e.target.value) })}
+                />
+              </div>
+              <div className="field full">
+                <label className="chip-check">
+                  <input
+                    type="checkbox"
+                    checked={patrol.autoQuarantine}
+                    onChange={(e) => setPatrol({ ...patrol, autoQuarantine: e.target.checked })}
+                  />
+                  <span>达到连续失败阈值时自动在草稿中将死链设为停用</span>
+                </label>
+              </div>
+            </div>
+          </div>
+        )}
+      </OptionalSection>
+
+      {discoverOpen && (
+        <div className="modal-backdrop" onClick={() => setDiscoverOpen(false)}>
+          <div className="modal modal-flex modal-wide" style={{ maxWidth: 780 }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header" style={{ flexShrink: 0 }}>
+              <div className="title-with-tip">
+                <h2>AI 发现行业新信源</h2>
+                <InfoTip content="根据行业主题自动推荐高质量 RSS/Atom 订阅源（优先调用已配置大模型，未配置时使用精选行业信源库），自动去重并并发体检连通性。" />
+              </div>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDiscoverOpen(false)}>
+                关闭
+              </button>
+            </div>
+
+            <div className="ab-scroll-body">
+              <div className="form-grid" style={{ gap: 10 }}>
+                <div className="field">
+                  <label>行业主题</label>
+                  <input
+                    className="input"
+                    value={discoverTopic}
+                    onChange={(e) => setDiscoverTopic(e.target.value)}
+                    placeholder="如：AI、芯片、金融、法律、开源、NBA"
+                  />
+                </div>
+                <div className="field">
+                  <label>补充关键词（选填）</label>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <input
+                      className="input"
+                      value={discoverKeywords}
+                      onChange={(e) => setDiscoverKeywords(e.target.value)}
+                      placeholder="如：GPU、LLM、监管、财报"
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={discovering}
+                      onClick={() => void runDiscover()}
+                    >
+                      <IconSpark size={13} />
+                      {discovering ? "发现体检中…" : "发现并体检"}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {!discoverReport ? (
+                <div className="callout" style={{ fontSize: 13, color: "var(--ink-soft)" }}>
+                  输入行业主题后点击「发现并体检」，系统将自动推荐候选订阅源并实时检测连通性与条目数。
+                </div>
+              ) : discoverReport.candidates.length === 0 ? (
+                <div className="callout warn" style={{ fontSize: 13 }}>
+                  未找到更多未入库的候选信源，请尝试更换行业主题或关键词。
+                </div>
+              ) : (
+                <div className="discover-list">
+                  <div className="row-between" style={{ fontSize: 12.5, color: "var(--ink-muted)" }}>
+                    <span>
+                      来源：{discoverReport.mode === "llm" ? "AI 大模型推荐 + 行业库" : "精选行业信源库"} · 共{" "}
+                      {discoverReport.candidates.length} 个候选（已剔除重复项）
+                    </span>
+                    <span>已选 {selectedDiscoverIds.size} 个</span>
+                  </div>
+                  {discoverReport.candidates.map((c) => {
+                    const checked = selectedDiscoverIds.has(c.source.id);
+                    const hb = c.health ? HEALTH_BADGES[c.health.status] : null;
+                    const feedUrl = String((c.source.config as { feedUrl?: string })?.feedUrl ?? "");
+                    return (
+                      <label key={c.source.id} className={`discover-card ${checked ? "active" : ""}`}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleDiscoverPick(c.source.id)}
+                        />
+                        <div className="discover-card-body">
+                          <div className="row-between" style={{ gap: 8 }}>
+                            <div className="chip-row" style={{ gap: 6 }}>
+                              <strong>{c.source.name}</strong>
+                              <span className="badge badge-neutral">{c.source.tier === "T1_5" ? "T1.5" : c.source.tier}</span>
+                              {c.origin === "llm" && <span className="badge badge-teal">AI 推荐</span>}
+                            </div>
+                            {c.health && hb && (
+                              <div className="chip-row" style={{ gap: 5 }}>
+                                <span className={`badge ${hb.className}`}>{hb.label}</span>
+                                {c.health.latencyMs !== null && (
+                                  <span className="mono" style={{ fontSize: 11, color: "var(--ink-muted)" }}>
+                                    {c.health.latencyMs}ms
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                          <div style={{ fontSize: 12.5, color: "var(--ink-soft)" }}>{c.reason}</div>
+                          <div className="mono" style={{ fontSize: 11, color: "var(--ink-muted)", wordBreak: "break-all" }}>
+                            {feedUrl}
+                          </div>
+                          {c.health?.sampleTitles?.[0] && (
+                            <div style={{ fontSize: 11.5, color: "var(--emerald)" }}>
+                              最新条目：{c.health.sampleTitles[0]}
+                            </div>
+                          )}
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="modal-actions" style={{ flexShrink: 0, marginTop: 14 }}>
+              <button type="button" className="btn" onClick={() => setDiscoverOpen(false)}>
+                关闭
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={selectedDiscoverIds.size === 0}
+                onClick={importDiscoveredSources}
+              >
+                一键入库（{selectedDiscoverIds.size} 个）
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {editing && (
         <div className="modal-backdrop" onClick={() => setEditing(null)}>

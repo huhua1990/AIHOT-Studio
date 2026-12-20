@@ -182,3 +182,48 @@ export async function runPromptTest(params: RunPromptTestParams): Promise<Prompt
     wouldSelect,
   };
 }
+
+export interface PromptCompareResult {
+  baseline: PromptTestResult;
+  candidate: PromptTestResult;
+  delta: {
+    tokensDelta: number;
+    latencyDeltaMs: number;
+    scoreDelta: number | null;
+    decisionChanged: boolean;
+  };
+}
+
+export interface ComparePromptVariantsParams extends Omit<RunPromptTestParams, "overrideContent"> {
+  baselineContent?: string;
+  candidateContent: string;
+}
+
+export async function comparePromptVariants(params: ComparePromptVariantsParams): Promise<PromptCompareResult> {
+  const { baselineContent, candidateContent, ...shared } = params;
+  const [baseline, candidate] = await Promise.all([
+    runPromptTest({ ...shared, overrideContent: baselineContent }),
+    runPromptTest({ ...shared, overrideContent: candidateContent }),
+  ]);
+
+  const scoreDelta =
+    baseline.simulatedScore !== undefined && candidate.simulatedScore !== undefined
+      ? candidate.simulatedScore - baseline.simulatedScore
+      : null;
+
+  const decisionChanged =
+    baseline.wouldSelect !== undefined &&
+    candidate.wouldSelect !== undefined &&
+    baseline.wouldSelect !== candidate.wouldSelect;
+
+  return {
+    baseline,
+    candidate,
+    delta: {
+      tokensDelta: candidate.estimatedTokens - baseline.estimatedTokens,
+      latencyDeltaMs: candidate.latencyMs - baseline.latencyMs,
+      scoreDelta,
+      decisionChanged,
+    },
+  };
+}

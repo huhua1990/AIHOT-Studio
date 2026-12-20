@@ -5,7 +5,7 @@ import { ModuleCatalog } from "./components/ModuleCatalog.tsx";
 import { NewSceneModal, type CreateSceneMode } from "./components/NewSceneModal.tsx";
 import { SceneOverview } from "./components/SceneOverview.tsx";
 import { SceneWorkspace } from "./components/SceneWorkspace.tsx";
-import { IconPlus } from "./components/ui.tsx";
+import { BrandMarkSvg, IconGauge, IconGrid, IconPlus, IconPuzzle } from "./components/ui.tsx";
 
 export function App() {
   const [view, setView] = useState<"scenes" | "modules" | "audit" | "workspace">("scenes");
@@ -47,6 +47,17 @@ export function App() {
     void refresh();
   }, [refresh]);
 
+  useEffect(() => {
+    let prefix = "场景工坊";
+    if (view === "modules") prefix = "插件库";
+    else if (view === "audit") prefix = "驾驶舱";
+    else if (view === "workspace") {
+      const current = scenes.find((s) => s.id === activeSceneId);
+      prefix = current?.displayName ?? "工作台";
+    }
+    document.title = `${prefix} · AIHOT Studio`;
+  }, [view, activeSceneId, scenes]);
+
   function openScene(id: string, tab?: string) {
     setActiveSceneId(id);
     setInitialTab(tab);
@@ -64,8 +75,15 @@ export function App() {
             void refresh();
           }}
         >
-          <span className="brand-mark">S</span>
-          <span className="brand-title">AIHOT Studio</span>
+          <span className="brand-mark">
+            <BrandMarkSvg size={36} />
+          </span>
+          <span className="brand-text">
+            <span className="brand-title">
+              AIHOT <span className="brand-title-accent">Studio</span>
+            </span>
+            <span className="brand-sub">场景编排中枢</span>
+          </span>
         </button>
 
         <nav className="nav-pills" aria-label="主导航">
@@ -77,6 +95,7 @@ export function App() {
               void refresh();
             }}
           >
+            <IconGrid size={14} />
             场景工坊
           </button>
           <button
@@ -84,6 +103,7 @@ export function App() {
             className={`nav-pill ${view === "modules" ? "active" : ""}`}
             onClick={() => setView("modules")}
           >
+            <IconPuzzle size={14} />
             插件库
           </button>
           <button
@@ -91,6 +111,7 @@ export function App() {
             className={`nav-pill ${view === "audit" ? "active" : ""}`}
             onClick={() => setView("audit")}
           >
+            <IconGauge size={14} />
             驾驶舱
           </button>
         </nav>
@@ -117,7 +138,14 @@ export function App() {
         />
       )}
 
-      {view === "modules" && <ModuleCatalog modules={modules} />}
+      {view === "modules" && (
+        <ModuleCatalog
+          modules={modules}
+          onRefresh={refresh}
+          onNotify={notify}
+          onCreateFromBlueprint={(blueprintId) => setNewModal({ open: true, mode: "blueprint", blueprintId })}
+        />
+      )}
 
       {view === "audit" && (
         <AuditHostsView scenes={scenes} onRefresh={refresh} onOpenScene={openScene} onNotify={notify} />

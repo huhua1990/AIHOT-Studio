@@ -70,7 +70,19 @@ describe("Phase 4 orchestrator", () => {
         industryPrompt: "打造法律合规热点站，追踪新法规与重大处罚，过滤营销软文。",
         llm: null,
       });
+      const expectedItemTypes = [
+        "model_release",
+        "product_launch",
+        "tool_or_prompt",
+        "research_paper",
+        "industry_event",
+        "opinion_analysis",
+        "tutorial_explainer",
+      ];
       assert.equal(heur.mode, "heuristic");
+      assert.ok(heur.bundle.prompts.prefilter.includes("PASS"));
+      assert.ok(heur.bundle.prompts["selection-score"].includes("attentionScore"));
+      assert.deepEqual(heur.bundle.taxonomy.ITEM_TYPES, expectedItemTypes);
       assert.equal(validateBundle(heur.bundle, registry).ok, true);
       const meta = await compileBundle(heur.bundle, path.join(tmp, "heur"), { registry });
       assert.ok(meta.manifestHash.startsWith("sha256:"));
@@ -109,6 +121,9 @@ describe("Phase 4 orchestrator", () => {
       assert.equal(llmRes.bundle.site.SITE.name, "法脉HOT");
       assert.equal(llmRes.bundle.taxonomy.CATEGORIES[0].key, "regulation");
       assert.ok(llmRes.bundle.prompts.prefilter.includes("{{> safety}}"));
+      assert.ok(llmRes.bundle.prompts.prefilter.includes("PASS"));
+      assert.ok(llmRes.bundle.prompts["selection-score"].includes("{{> safety}}"));
+      assert.ok(llmRes.bundle.prompts["selection-score"].includes("attentionScore"));
       assert.equal(validateBundle(llmRes.bundle, registry).ok, true);
     } finally {
       await rm(tmp, { recursive: true, force: true });

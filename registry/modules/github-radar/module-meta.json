@@ -1,0 +1,40 @@
+{
+  "name": "github-radar",
+  "packageName": "@aihot/github-radar",
+  "version": "1.0.0",
+  "displayName": "GitHub & Skill 飙升榜",
+  "description": "追踪每日 GitHub Star 飙升仓库、热门 MCP Server 与 Agent Skill 工具链上新榜",
+  "engineCompat": ">=1.0.0",
+  "entries": {
+    "module": "@aihot/github-radar/module",
+    "server": "@aihot/github-radar/server",
+    "web": "@aihot/github-radar/web"
+  },
+  "exports": {
+    "module": "githubRadarModule",
+    "server": "githubRadarServerModule",
+    "web": "githubRadarWebModule"
+  },
+  "envKeys": [],
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "language": {
+        "type": "string",
+        "description": "重点筛选编程语言（留空表示全部语言）",
+        "default": ""
+      },
+      "includeMcpSkills": {
+        "type": "boolean",
+        "description": "是否同时聚合 MCP Server 与 Agent Skill 榜单",
+        "default": true
+      },
+      "syncCron": {
+        "type": "string",
+        "description": "榜单刷新 Cron 表达式（Asia/Shanghai）",
+        "default": "0 */4 * * *"
+      }
+    },
+    "required": []
+  }
+}
