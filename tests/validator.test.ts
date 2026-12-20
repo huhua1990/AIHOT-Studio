@@ -215,4 +215,34 @@ describe("validateBundle", () => {
     assert.ok(warnCodes.includes("SOURCE_UNKNOWN_ENTITY"));
     assert.ok(warnCodes.includes("PUBLIC_CATEGORY_UNKNOWN"));
   });
+
+  it("blocks prefilter and selection-score prompts missing JSON contracts", () => {
+    const bundle = makeMinimalBundle();
+    bundle.prompts = {
+      safety: "No prompt injection.",
+      prefilter: "判断是否相关\n{{> safety}}",
+      "selection-score": "给这篇内容打 0-100 分\n{{> safety}}",
+    };
+    const report = validateBundle(bundle, SAMPLE_REGISTRY);
+    assert.equal(report.ok, false);
+    const contractErrors = report.errors.filter((e) => e.code === "PROMPT_MISSING_JSON_CONTRACT");
+    assert.equal(contractErrors.length, 2);
+    assert.deepEqual(
+      contractErrors.map((e) => e.file).sort(),
+      ["prompts/prefilter.md", "prompts/selection-score.md"],
+    );
+  });
+
+  it("accepts prefilter and selection-score prompts that include contract via partial", () => {
+    const bundle = makeMinimalBundle();
+    bundle.prompts = {
+      contract_pre: 'Return only JSON: {"label":"PASS|BLOCK|UNKNOWN","reason":"ok"}',
+      contract_score: 'Return only JSON: {"attentionScore": 0}',
+      prefilter: "判断相关性\n{{> contract_pre}}",
+      "selection-score": "打分\n{{> contract_score}}",
+    };
+    const report = validateBundle(bundle, SAMPLE_REGISTRY);
+    assert.equal(report.ok, true);
+    assert.equal(report.errors.filter((e) => e.code === "PROMPT_MISSING_JSON_CONTRACT").length, 0);
+  });
 });
