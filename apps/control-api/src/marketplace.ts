@@ -6,7 +6,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { loadModuleRegistry, type ModuleMeta } from "@aihot-studio/bundle-schema";
 import { validateBundle } from "@aihot-studio/validator";
-import type { BlueprintMeta } from "./blueprints.ts";
+import type { BlueprintMeta, BlueprintSector } from "./blueprints.ts";
 import { deserializeBundle, type SerializedSceneBundle } from "./store/types.ts";
 
 const execFileAsync = promisify(execFile);
@@ -375,6 +375,7 @@ export async function saveCommunityBlueprint(
   params: {
     id?: string;
     name: string;
+    sector?: BlueprintSector;
     tagline?: string;
     description?: string;
     accent?: "teal" | "emerald" | "amber" | "vermilion";
@@ -414,6 +415,7 @@ export async function saveCommunityBlueprint(
       name: rawName,
       defaultSceneId: params.bundle.manifest?.sceneId || id,
       subject: params.bundle.site?.SITE?.subject || rawName,
+      sector: params.sector ?? "tech",
       tagline: params.tagline?.trim() || params.bundle.site?.SITE?.homeTitle || rawName,
       description: params.description?.trim() || params.bundle.site?.SITE?.description || "社区共享场景蓝图",
       categories,

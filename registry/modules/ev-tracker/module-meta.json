@@ -1,0 +1,40 @@
+{
+  "name": "ev-tracker",
+  "packageName": "@aihot/ev-tracker",
+  "version": "1.0.0",
+  "displayName": "电车车型与销量榜",
+  "description": "追踪新能源汽车月度交付榜、新车型参数对比、电池成本与智驾版本演进",
+  "engineCompat": ">=1.0.0",
+  "entries": {
+    "module": "@aihot/ev-tracker/module",
+    "server": "@aihot/ev-tracker/server",
+    "web": "@aihot/ev-tracker/web"
+  },
+  "exports": {
+    "module": "evTrackerModule",
+    "server": "evTrackerServerModule",
+    "web": "evTrackerWebModule"
+  },
+  "envKeys": [],
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "market": {
+        "type": "string",
+        "description": "关注市场（CN / US / EU / GLOBAL）",
+        "default": "GLOBAL"
+      },
+      "topN": {
+        "type": "number",
+        "description": "榜单默认展示车企数量",
+        "default": 20
+      },
+      "syncCron": {
+        "type": "string",
+        "description": "销量与车型同步 Cron 表达式（Asia/Shanghai）",
+        "default": "0 8 * * *"
+      }
+    },
+    "required": []
+  }
+}

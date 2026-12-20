@@ -1,0 +1,40 @@
+{
+  "name": "policy-timeline",
+  "packageName": "@aihot/policy-timeline",
+  "version": "1.0.0",
+  "displayName": "政策与政令时间线",
+  "description": "结构化串联行政令、关税调整、监管公告与立法进程，直观追踪政策演变与市场冲击",
+  "engineCompat": ">=1.0.0",
+  "entries": {
+    "module": "@aihot/policy-timeline/module",
+    "server": "@aihot/policy-timeline/server",
+    "web": "@aihot/policy-timeline/web"
+  },
+  "exports": {
+    "module": "policyTimelineModule",
+    "server": "policyTimelineServerModule",
+    "web": "policyTimelineWebModule"
+  },
+  "envKeys": [],
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "jurisdiction": {
+        "type": "string",
+        "description": "关注辖区（US / EU / CN / GLOBAL）",
+        "default": "US"
+      },
+      "topic": {
+        "type": "string",
+        "description": "政策主题标签（如 tariff / crypto / energy）",
+        "default": "tariff"
+      },
+      "syncCron": {
+        "type": "string",
+        "description": "时间线同步 Cron 表达式（Asia/Shanghai）",
+        "default": "0 */2 * * *"
+      }
+    },
+    "required": []
+  }
+}

@@ -22,11 +22,14 @@ export interface DiffResult {
   domainChanged: boolean;
 }
 
+export type BlueprintSector = "tech" | "business" | "industry" | "culture";
+
 export interface BlueprintMeta {
   id: string;
   name: string;
   defaultSceneId: string;
   subject: string;
+  sector?: BlueprintSector;
   tagline: string;
   description: string;
   categories: string[];

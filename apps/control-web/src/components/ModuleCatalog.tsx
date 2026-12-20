@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { studioApi, type BlueprintMeta, type ModuleMeta } from "../api.ts";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { studioApi, type BlueprintMeta, type BlueprintSector, type ModuleMeta } from "../api.ts";
 import { IconPlus, IconPuzzle, IconSpark, InfoTip } from "./ui.tsx";
 
 export interface ModuleCatalogProps {
@@ -10,9 +10,19 @@ export interface ModuleCatalogProps {
 }
 
 type CatalogTab = "modules" | "blueprints";
+type SectorFilter = "all" | BlueprintSector | "community";
 type InstallTarget = "module" | "blueprint";
 type ModuleInstallMode = "git" | "json";
 type BlueprintInstallMode = "url" | "json";
+
+const SECTOR_META: Record<SectorFilter, string> = {
+  all: "全部",
+  tech: "科技开发",
+  business: "商业政经",
+  industry: "产业消费",
+  culture: "文娱生活",
+  community: "社区蓝图",
+};
 
 const ACCENT_BADGE: Record<BlueprintMeta["accent"], string> = {
   teal: "badge-teal",
@@ -23,6 +33,8 @@ const ACCENT_BADGE: Record<BlueprintMeta["accent"], string> = {
 
 export function ModuleCatalog({ modules, onRefresh, onNotify, onCreateFromBlueprint }: ModuleCatalogProps) {
   const [tab, setTab] = useState<CatalogTab>("modules");
+  const [sectorFilter, setSectorFilter] = useState<SectorFilter>("all");
+  const [searchQuery, setSearchQuery] = useState("");
   const [blueprints, setBlueprints] = useState<BlueprintMeta[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -54,6 +66,52 @@ export function ModuleCatalog({ modules, onRefresh, onNotify, onCreateFromBluepr
   useEffect(() => {
     void loadBlueprints();
   }, [loadBlueprints]);
+
+  const filteredModules = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return modules;
+    return modules.filter(
+      (m) =>
+        m.name.toLowerCase().includes(q) ||
+        m.displayName.toLowerCase().includes(q) ||
+        m.description.toLowerCase().includes(q),
+    );
+  }, [modules, searchQuery]);
+
+  const sectorCounts = useMemo(() => {
+    const counts: Record<SectorFilter, number> = {
+      all: blueprints.length,
+      tech: 0,
+      business: 0,
+      industry: 0,
+      culture: 0,
+      community: 0,
+    };
+    for (const bp of blueprints) {
+      if (bp.origin === "community") counts.community += 1;
+      if (bp.sector && bp.sector in counts) counts[bp.sector] += 1;
+    }
+    return counts;
+  }, [blueprints]);
+
+  const filteredBlueprints = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return blueprints.filter((bp) => {
+      if (sectorFilter === "community") {
+        if (bp.origin !== "community") return false;
+      } else if (sectorFilter !== "all" && bp.sector !== sectorFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        bp.id.toLowerCase().includes(q) ||
+        bp.name.toLowerCase().includes(q) ||
+        bp.subject.toLowerCase().includes(q) ||
+        bp.description.toLowerCase().includes(q) ||
+        bp.categories.some((c) => c.toLowerCase().includes(q))
+      );
+    });
+  }, [blueprints, sectorFilter, searchQuery]);
 
   function openInstallModal(target: InstallTarget) {
     setInstallTarget(target);
@@ -182,8 +240,21 @@ export function ModuleCatalog({ modules, onRefresh, onNotify, onCreateFromBluepr
       </header>
 
       {tab === "modules" && (
-        <div className="module-grid">
-          {modules.map((mod) => {
+        <div className="section-stack" style={{ gap: 16 }}>
+          <div className="row-between">
+            <span style={{ fontSize: 12.5, color: "var(--ink-muted)" }}>
+              显示 {filteredModules.length} / {modules.length} 个插件模块
+            </span>
+            <input
+              className="input"
+              style={{ width: 240 }}
+              placeholder="搜索插件名称 / 标识 / 功能…"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </div>
+          <div className="module-grid">
+            {filteredModules.map((mod) => {
             const isCommunity = mod.origin === "community";
             const usedBy = mod.usedByScenes ?? [];
             return (
@@ -248,12 +319,42 @@ export function ModuleCatalog({ modules, onRefresh, onNotify, onCreateFromBluepr
               </div>
             );
           })}
+          </div>
+          {filteredModules.length === 0 && (
+            <div className="card" style={{ textAlign: "center", color: "var(--ink-muted)" }}>
+              未找到匹配的插件模块
+            </div>
+          )}
         </div>
       )}
 
       {tab === "blueprints" && (
-        <div className="module-grid">
-          {blueprints.map((bp) => {
+        <div className="section-stack" style={{ gap: 16 }}>
+          <div className="row-between">
+            <div className="chip-row" style={{ gap: 6 }}>
+              {(["all", "tech", "business", "industry", "culture", "community"] as SectorFilter[])
+                .filter((s) => s !== "community" || sectorCounts.community > 0)
+                .map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    className={`btn btn-sm ${sectorFilter === s ? "btn-primary" : ""}`}
+                    onClick={() => setSectorFilter(s)}
+                  >
+                    {SECTOR_META[s]}（{sectorCounts[s]}）
+                  </button>
+                ))}
+            </div>
+            <input
+              className="input"
+              style={{ width: 220 }}
+              placeholder="搜索行业 / 主题 / 分类…"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </div>
+          <div className="module-grid">
+            {filteredBlueprints.map((bp) => {
             const isCommunity = bp.origin === "community";
             return (
               <div key={bp.id} className="card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -322,6 +423,12 @@ export function ModuleCatalog({ modules, onRefresh, onNotify, onCreateFromBluepr
               </div>
             );
           })}
+          </div>
+          {filteredBlueprints.length === 0 && (
+            <div className="card" style={{ textAlign: "center", color: "var(--ink-muted)" }}>
+              当前分类下暂无匹配蓝图
+            </div>
+          )}
         </div>
       )}
 

@@ -67,11 +67,21 @@ test("Control API marketplace supports builtin modules, Git install, usage guard
   });
 
   try {
-    // 1. Verify all 4 built-in official modules are loaded
+    // 1. Verify all 9 built-in official modules are loaded
     const modListRes = await app.inject({ method: "GET", url: "/api/studio/v1/modules" });
     assert.equal(modListRes.statusCode, 200);
     const modNames = (modListRes.json() as { modules: Array<{ name: string; origin: string }> }).modules.map((m) => m.name);
-    for (const expected of ["distribution", "leaderboard", "nba", "reset-monitor"]) {
+    for (const expected of [
+      "anime-calendar",
+      "cve-radar",
+      "distribution",
+      "ev-tracker",
+      "github-radar",
+      "leaderboard",
+      "nba",
+      "policy-timeline",
+      "reset-monitor",
+    ]) {
       assert.ok(modNames.includes(expected), `Expected built-in module "${expected}"`);
     }
 
@@ -134,7 +144,7 @@ test("Control API marketplace supports builtin modules, Git install, usage guard
     const bpListRes = await app.inject({ method: "GET", url: "/api/studio/v1/blueprints" });
     const bps = (bpListRes.json() as { blueprints: Array<{ id: string; origin: string }> }).blueprints;
     assert.ok(bps.some((b) => b.id === "alpha-custom-bp" && b.origin === "community"));
-    assert.ok(bps.filter((b) => b.origin === "builtin").length === 5);
+    assert.ok(bps.filter((b) => b.origin === "builtin").length === 14);
 
     const cloneBpScene = await app.inject({
       method: "POST",
