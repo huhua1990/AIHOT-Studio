@@ -157,6 +157,60 @@ export interface HeartbeatRecord {
   lastSeenAt: string;
 }
 
+export type ChannelKind = "feishu" | "dingtalk" | "wecom" | "telegram" | "webhook";
+
+export interface NotificationChannelRecord {
+  id: string;
+  name: string;
+  kind: ChannelKind;
+  enabled: boolean;
+  targetEncrypted: EncryptedValue;
+  secretEncrypted?: EncryptedValue;
+  chatId?: string;
+  maskedTarget: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AlertRulesConfig {
+  enabled: boolean;
+  channelIds: string[];
+  cooldownMinutes: number;
+  onInstanceFailed: boolean;
+  failingSourcesThreshold: number;
+  dailyCostLimitUsd: number;
+  updatedAt: string;
+}
+
+export type DeliveryMode = "digest" | "stories" | "daily";
+
+export interface SceneDeliveryConfig {
+  sceneId: string;
+  enabled: boolean;
+  channelIds: string[];
+  mode: DeliveryMode;
+  maxItems: number;
+  scheduleEnabled: boolean;
+  scheduleTime: string;
+  lastSentDate?: string;
+  updatedAt: string;
+}
+
+export interface DeliveryLogRecord {
+  id: string;
+  category: "digest" | "alert" | "test";
+  sceneId?: string;
+  sceneName?: string;
+  channelId: string;
+  channelName: string;
+  channelKind: ChannelKind;
+  title: string;
+  status: "ok" | "failed";
+  error?: string;
+  summary?: string;
+  createdAt: string;
+}
+
 export interface StudioStore {
   listScenes(): Promise<SceneRecord[]>;
   getScene(sceneId: string): Promise<SceneRecord | null>;
@@ -187,4 +241,21 @@ export interface StudioStore {
   listHosts(): Promise<HostConfig[]>;
   saveHost(host: HostConfig): Promise<void>;
   deleteHost(hostId: string): Promise<boolean>;
+
+  listChannels(): Promise<NotificationChannelRecord[]>;
+  getChannel(channelId: string): Promise<NotificationChannelRecord | null>;
+  saveChannel(channel: NotificationChannelRecord): Promise<void>;
+  deleteChannel(channelId: string): Promise<boolean>;
+
+  getAlertRules(): Promise<AlertRulesConfig>;
+  saveAlertRules(rules: AlertRulesConfig): Promise<void>;
+
+  getSceneDelivery(sceneId: string): Promise<SceneDeliveryConfig>;
+  saveSceneDelivery(config: SceneDeliveryConfig): Promise<void>;
+
+  appendDeliveryLog(log: DeliveryLogRecord): Promise<void>;
+  listDeliveryLogs(options?: { sceneId?: string; limit?: number }): Promise<DeliveryLogRecord[]>;
+
+  getAlertCooldowns(): Promise<Record<string, string>>;
+  saveAlertCooldowns(cooldowns: Record<string, string>): Promise<void>;
 }

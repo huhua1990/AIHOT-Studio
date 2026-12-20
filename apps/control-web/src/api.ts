@@ -286,6 +286,79 @@ export interface CockpitReport {
   scenes: SceneCockpitMetrics[];
 }
 
+export type ChannelKind = "feishu" | "dingtalk" | "wecom" | "telegram" | "webhook";
+export type DeliveryMode = "digest" | "stories" | "daily";
+
+export interface NotificationChannelView {
+  id: string;
+  name: string;
+  kind: ChannelKind;
+  enabled: boolean;
+  hasSecret: boolean;
+  chatId: string;
+  maskedTarget: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AlertRulesConfig {
+  enabled: boolean;
+  channelIds: string[];
+  cooldownMinutes: number;
+  onInstanceFailed: boolean;
+  failingSourcesThreshold: number;
+  dailyCostLimitUsd: number;
+  updatedAt: string;
+}
+
+export interface SceneDeliveryConfig {
+  sceneId: string;
+  enabled: boolean;
+  channelIds: string[];
+  mode: DeliveryMode;
+  maxItems: number;
+  scheduleEnabled: boolean;
+  scheduleTime: string;
+  lastSentDate?: string;
+  updatedAt: string;
+}
+
+export interface DeliveryLogRecord {
+  id: string;
+  category: "digest" | "alert" | "test";
+  sceneId?: string;
+  sceneName?: string;
+  channelId: string;
+  channelName: string;
+  channelKind: ChannelKind;
+  title: string;
+  status: "ok" | "failed";
+  error?: string;
+  summary?: string;
+  createdAt: string;
+}
+
+export interface DigestPreview {
+  sceneId: string;
+  sceneName: string;
+  mode: DeliveryMode;
+  dailyKey: string | null;
+  dailyAt: string | null;
+  dailySummary: string;
+  items: Array<{
+    title: string;
+    url?: string;
+    summary?: string;
+    score?: number | null;
+    category?: string | null;
+  }>;
+  message: {
+    title: string;
+    summary: string;
+    siteUrl?: string;
+  };
+}
+
 export interface SceneLogsResponse {
   mode: string;
   role: "api" | "worker";
@@ -477,4 +550,66 @@ export const studioApi = {
     ),
   deleteHost: (hostId: string) =>
     reqJson<{ ok: boolean }>(`/api/studio/v1/hosts/${encodeURIComponent(hostId)}`, { method: "DELETE" }),
+
+  listChannels: () => reqJson<{ channels: NotificationChannelView[] }>("/api/studio/v1/channels"),
+  saveChannel: (payload: {
+    id?: string;
+    name: string;
+    kind: ChannelKind;
+    enabled?: boolean;
+    target?: string;
+    secret?: string;
+    clearSecret?: boolean;
+    chatId?: string;
+  }) =>
+    reqJson<{ channel: NotificationChannelView }>("/api/studio/v1/channels", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteChannel: (channelId: string) =>
+    reqJson<{ ok: boolean }>(`/api/studio/v1/channels/${encodeURIComponent(channelId)}`, { method: "DELETE" }),
+  testChannel: (channelId: string) =>
+    reqJson<{ ok: boolean; error?: string }>(`/api/studio/v1/channels/${encodeURIComponent(channelId)}/test`, {
+      method: "POST",
+    }),
+  getAlertRules: () => reqJson<{ rules: AlertRulesConfig }>("/api/studio/v1/alerts/rules"),
+  saveAlertRules: (payload: Partial<AlertRulesConfig>) =>
+    reqJson<{ rules: AlertRulesConfig }>("/api/studio/v1/alerts/rules", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  checkAlerts: (ignoreCooldown = false) =>
+    reqJson<{ checkedScenes: number; triggered: number; sent: number; failed: number }>(
+      "/api/studio/v1/alerts/check",
+      { method: "POST", body: JSON.stringify({ ignoreCooldown }) },
+    ),
+  listDeliveryLogs: (options?: { sceneId?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (options?.sceneId) qs.set("sceneId", options.sceneId);
+    if (options?.limit) qs.set("limit", String(options.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return reqJson<{ logs: DeliveryLogRecord[] }>(`/api/studio/v1/delivery/logs${suffix}`);
+  },
+  getSceneDelivery: (id: string) =>
+    reqJson<{ config: SceneDeliveryConfig }>(`/api/studio/v1/scenes/${encodeURIComponent(id)}/delivery`),
+  saveSceneDelivery: (id: string, payload: Partial<SceneDeliveryConfig>) =>
+    reqJson<{ config: SceneDeliveryConfig }>(`/api/studio/v1/scenes/${encodeURIComponent(id)}/delivery`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  previewSceneDelivery: (id: string, payload: { mode?: DeliveryMode; maxItems?: number }) =>
+    reqJson<{ digest: DigestPreview }>(`/api/studio/v1/scenes/${encodeURIComponent(id)}/delivery/preview`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  sendSceneDelivery: (id: string, payload: { mode?: DeliveryMode; maxItems?: number; channelIds?: string[] }) =>
+    reqJson<{
+      digest: DigestPreview;
+      sent: number;
+      failed: number;
+      results: Array<{ channelId: string; channelName: string; ok: boolean; error?: string }>;
+    }>(`/api/studio/v1/scenes/${encodeURIComponent(id)}/delivery/send`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };

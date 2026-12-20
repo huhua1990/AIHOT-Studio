@@ -7,6 +7,7 @@ import {
   type SceneLogsResponse,
   type SceneSummary,
 } from "../api.ts";
+import { DistributionPanel } from "./DistributionPanel.tsx";
 import { IconPlus, IconServer, InfoTip } from "./ui.tsx";
 
 export interface AuditHostsViewProps {
@@ -594,7 +595,10 @@ export function AuditHostsView({ scenes, onRefresh, onOpenScene, onNotify }: Aud
           </div>
         </div>
 
-        {/* 2. 宿主机管理（同时支持本机进程与 Docker） */}
+        {/* 2. 分发与告警中心 */}
+        <DistributionPanel onNotify={onNotify} />
+
+        {/* 3. 宿主机管理（同时支持本机进程与 Docker） */}
         <div className="card">
           <div className="card-header">
             <div className="title-with-tip">

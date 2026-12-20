@@ -4,10 +4,14 @@ import path from "node:path";
 import type { HostConfig } from "@aihot-studio/orchestrator";
 import type { ReleaseTarget } from "@aihot-studio/protocol";
 import type {
+  AlertRulesConfig,
+  DeliveryLogRecord,
   DeployEventRecord,
   DraftRecord,
   HeartbeatRecord,
+  NotificationChannelRecord,
   ReleaseRecord,
+  SceneDeliveryConfig,
   SceneRecord,
   SecretRecord,
   StudioStore,
@@ -196,6 +200,106 @@ export class FileStudioStore implements StudioStore {
     if (next.length === list.length) return false;
     await writeJsonAtomic(this.hostsFile(), next);
     return true;
+  }
+
+  private channelsFile(): string {
+    return path.join(this.root, "channels.json");
+  }
+
+  async listChannels(): Promise<NotificationChannelRecord[]> {
+    const list = (await readJsonIfExists<NotificationChannelRecord[]>(this.channelsFile())) ?? [];
+    return list.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+
+  async getChannel(channelId: string): Promise<NotificationChannelRecord | null> {
+    const list = await this.listChannels();
+    return list.find((c) => c.id === channelId) ?? null;
+  }
+
+  async saveChannel(channel: NotificationChannelRecord): Promise<void> {
+    const list = await this.listChannels();
+    const idx = list.findIndex((c) => c.id === channel.id);
+    if (idx >= 0) list[idx] = channel;
+    else list.push(channel);
+    await writeJsonAtomic(this.channelsFile(), list);
+  }
+
+  async deleteChannel(channelId: string): Promise<boolean> {
+    const list = await this.listChannels();
+    const next = list.filter((c) => c.id !== channelId);
+    if (next.length === list.length) return false;
+    await writeJsonAtomic(this.channelsFile(), next);
+    return true;
+  }
+
+  private alertRulesFile(): string {
+    return path.join(this.root, "alert-rules.json");
+  }
+
+  async getAlertRules(): Promise<AlertRulesConfig> {
+    const saved = await readJsonIfExists<AlertRulesConfig>(this.alertRulesFile());
+    if (saved) return saved;
+    return {
+      enabled: false,
+      channelIds: [],
+      cooldownMinutes: 30,
+      onInstanceFailed: true,
+      failingSourcesThreshold: 3,
+      dailyCostLimitUsd: 0,
+      updatedAt: new Date(0).toISOString(),
+    };
+  }
+
+  async saveAlertRules(rules: AlertRulesConfig): Promise<void> {
+    await writeJsonAtomic(this.alertRulesFile(), rules);
+  }
+
+  async getSceneDelivery(sceneId: string): Promise<SceneDeliveryConfig> {
+    const saved = await readJsonIfExists<SceneDeliveryConfig>(path.join(this.sceneDir(sceneId), "delivery.json"));
+    if (saved) return saved;
+    return {
+      sceneId,
+      enabled: false,
+      channelIds: [],
+      mode: "digest",
+      maxItems: 8,
+      scheduleEnabled: false,
+      scheduleTime: "09:00",
+      updatedAt: new Date(0).toISOString(),
+    };
+  }
+
+  async saveSceneDelivery(config: SceneDeliveryConfig): Promise<void> {
+    await writeJsonAtomic(path.join(this.sceneDir(config.sceneId), "delivery.json"), config);
+  }
+
+  private deliveryLogsFile(): string {
+    return path.join(this.root, "delivery-logs.json");
+  }
+
+  async appendDeliveryLog(log: DeliveryLogRecord): Promise<void> {
+    const list = (await readJsonIfExists<DeliveryLogRecord[]>(this.deliveryLogsFile())) ?? [];
+    list.unshift(log);
+    await writeJsonAtomic(this.deliveryLogsFile(), list.slice(0, 100));
+  }
+
+  async listDeliveryLogs(options: { sceneId?: string; limit?: number } = {}): Promise<DeliveryLogRecord[]> {
+    const list = (await readJsonIfExists<DeliveryLogRecord[]>(this.deliveryLogsFile())) ?? [];
+    const filtered = options.sceneId ? list.filter((l) => l.sceneId === options.sceneId) : list;
+    const limit = Math.max(1, Math.min(100, options.limit ?? 50));
+    return filtered.slice(0, limit);
+  }
+
+  private alertCooldownsFile(): string {
+    return path.join(this.root, "alert-cooldowns.json");
+  }
+
+  async getAlertCooldowns(): Promise<Record<string, string>> {
+    return (await readJsonIfExists<Record<string, string>>(this.alertCooldownsFile())) ?? {};
+  }
+
+  async saveAlertCooldowns(cooldowns: Record<string, string>): Promise<void> {
+    await writeJsonAtomic(this.alertCooldownsFile(), cooldowns);
   }
 
   async getTarget(sceneId: string): Promise<ReleaseTarget | null> {

@@ -1,5 +1,14 @@
-import { useState } from "react";
-import { studioApi, type ModuleMeta, type SecretSummary, type SerializedSceneBundle } from "../api.ts";
+import { useCallback, useEffect, useState } from "react";
+import {
+  studioApi,
+  type DeliveryMode,
+  type DigestPreview,
+  type ModuleMeta,
+  type NotificationChannelView,
+  type SceneDeliveryConfig,
+  type SecretSummary,
+  type SerializedSceneBundle,
+} from "../api.ts";
 import { InfoTip, OptionalSection } from "./ui.tsx";
 
 export interface ModulesSecretsTabProps {
@@ -24,6 +33,91 @@ export function ModulesSecretsTab({
   const [secKey, setSecKey] = useState("");
   const [secVal, setSecVal] = useState("");
   const [savingSecret, setSavingSecret] = useState(false);
+
+  // Scene auto-distribution state
+  const [channels, setChannels] = useState<NotificationChannelView[]>([]);
+  const [delivery, setDelivery] = useState<SceneDeliveryConfig | null>(null);
+  const [savingDelivery, setSavingDelivery] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [previewData, setPreviewData] = useState<DigestPreview | null>(null);
+
+  const loadDelivery = useCallback(async () => {
+    try {
+      const [chRes, delRes] = await Promise.all([
+        studioApi.listChannels(),
+        studioApi.getSceneDelivery(sceneId),
+      ]);
+      setChannels(chRes.channels);
+      setDelivery(delRes.config);
+    } catch {
+      // Keep workspace usable even if delivery API is unavailable.
+    }
+  }, [sceneId]);
+
+  useEffect(() => {
+    void loadDelivery();
+  }, [loadDelivery]);
+
+  function toggleDeliveryChannel(channelId: string) {
+    if (!delivery) return;
+    const set = new Set(delivery.channelIds);
+    if (set.has(channelId)) set.delete(channelId);
+    else set.add(channelId);
+    setDelivery({ ...delivery, channelIds: Array.from(set) });
+  }
+
+  async function saveDeliveryConfig() {
+    if (!delivery) return;
+    setSavingDelivery(true);
+    try {
+      const res = await studioApi.saveSceneDelivery(sceneId, delivery);
+      setDelivery(res.config);
+      onNotify("内容分发配置已保存");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSavingDelivery(false);
+    }
+  }
+
+  async function handlePreviewDelivery() {
+    if (!delivery) return;
+    setPreviewing(true);
+    try {
+      const res = await studioApi.previewSceneDelivery(sceneId, {
+        mode: delivery.mode,
+        maxItems: delivery.maxItems,
+      });
+      setPreviewData(res.digest);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setPreviewing(false);
+    }
+  }
+
+  async function handleSendNow() {
+    if (!delivery) return;
+    if (delivery.channelIds.length === 0) {
+      onNotify("请先勾选至少一个推送通道", true);
+      return;
+    }
+    setSending(true);
+    try {
+      const res = await studioApi.sendSceneDelivery(sceneId, {
+        mode: delivery.mode,
+        maxItems: delivery.maxItems,
+        channelIds: delivery.channelIds,
+      });
+      onNotify(`已推送：${res.sent} 成功 / ${res.failed} 失败`, res.failed > 0);
+      setPreviewData(null);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSending(false);
+    }
+  }
 
   const enabledMap = bundle.modules.enabled ?? {};
 
@@ -227,6 +321,175 @@ export function ModulesSecretsTab({
           </div>
         )}
       </OptionalSection>
+
+      <OptionalSection
+        title="内容自动分发"
+        summary="复用「驾驶舱 → 分发与告警中心」中配置的全局通道，自动向飞书、钉钉、企微、Telegram 或 Webhook 推送日报与精选。"
+        items={[
+          {
+            name: "分发状态",
+            desc: delivery?.enabled
+              ? `已开启 · ${delivery.channelIds.length} 个通道`
+              : "未启用（可随时按需配置）",
+          },
+          {
+            name: "定时计划",
+            desc: delivery?.scheduleEnabled ? `每日 ${delivery.scheduleTime} 自动推送` : "仅手动推送",
+          },
+        ]}
+      >
+        {delivery && (
+          <div className="section-stack" style={{ gap: 14 }}>
+            <div className="row-between">
+              <label className="chip-check" style={{ fontWeight: 600 }}>
+                <input
+                  type="checkbox"
+                  checked={delivery.enabled}
+                  onChange={(e) => setDelivery({ ...delivery, enabled: e.target.checked })}
+                />
+                <span>启用本场景内容分发</span>
+              </label>
+              <div className="chip-row" style={{ flexWrap: "nowrap" }}>
+                <button type="button" className="btn btn-sm" disabled={previewing} onClick={() => void handlePreviewDelivery()}>
+                  {previewing ? "抓取中…" : "预览内容"}
+                </button>
+                <button type="button" className="btn btn-sm" disabled={sending} onClick={() => void handleSendNow()}>
+                  {sending ? "推送中…" : "立即推送"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={savingDelivery}
+                  onClick={() => void saveDeliveryConfig()}
+                >
+                  {savingDelivery ? "保存中…" : "保存分发配置"}
+                </button>
+              </div>
+            </div>
+
+            <div className="field full">
+              <label>推送通道</label>
+              {channels.length === 0 ? (
+                <div className="callout warn" style={{ fontSize: 12.5 }}>
+                  尚未配置全局推送通道。请前往顶部导航「<strong>驾驶舱 → 分发与告警中心</strong>」添加飞书、钉钉、企微、Telegram 或 Webhook 通道。
+                </div>
+              ) : (
+                <div className="channel-pick-grid">
+                  {channels.map((ch) => {
+                    const checked = delivery.channelIds.includes(ch.id);
+                    return (
+                      <label key={ch.id} className={`channel-pick-chip ${checked ? "active" : ""}`}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleDeliveryChannel(ch.id)}
+                        />
+                        <span>{ch.name}</span>
+                        {!ch.enabled && <span className="channel-pick-sub">已停用</span>}
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="form-grid">
+              <div className="field">
+                <label>推送内容模式</label>
+                <select
+                  className="select"
+                  value={delivery.mode}
+                  onChange={(e) => setDelivery({ ...delivery, mode: e.target.value as DeliveryMode })}
+                >
+                  <option value="digest">日报与精选</option>
+                  <option value="stories">仅精选热点</option>
+                  <option value="daily">仅日报正文</option>
+                </select>
+              </div>
+              <div className="field">
+                <label>精选条数上限</label>
+                <input
+                  className="input mono"
+                  type="number"
+                  min={1}
+                  max={25}
+                  value={delivery.maxItems}
+                  onChange={(e) => setDelivery({ ...delivery, maxItems: Number(e.target.value) })}
+                />
+              </div>
+              <div className="field">
+                <label>每日定时推送</label>
+                <label className="chip-check" style={{ height: 38 }}>
+                  <input
+                    type="checkbox"
+                    checked={delivery.scheduleEnabled}
+                    onChange={(e) => setDelivery({ ...delivery, scheduleEnabled: e.target.checked })}
+                  />
+                  <span>开启每日自动发送（基于控制面本地时间）</span>
+                </label>
+              </div>
+              <div className="field">
+                <label>推送时间</label>
+                <input
+                  className="input mono"
+                  type="time"
+                  value={delivery.scheduleTime}
+                  disabled={!delivery.scheduleEnabled}
+                  onChange={(e) => setDelivery({ ...delivery, scheduleTime: e.target.value })}
+                />
+              </div>
+            </div>
+          </div>
+        )}
+      </OptionalSection>
+
+      {previewData && (
+        <div className="modal-backdrop" onClick={() => setPreviewData(null)}>
+          <div className="modal modal-flex" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header" style={{ flexShrink: 0 }}>
+              <h2>推送内容预览</h2>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPreviewData(null)}>
+                关闭
+              </button>
+            </div>
+            <div className="digest-preview-card">
+              <div className="digest-preview-title">{previewData.message.title}</div>
+              <p className="digest-preview-summary">{previewData.message.summary}</p>
+              {previewData.items.length === 0 ? (
+                <div style={{ fontSize: 12.5, color: "var(--ink-muted)" }}>暂未抓取到符合条件的条目。</div>
+              ) : (
+                <ol className="digest-preview-list">
+                  {previewData.items.map((it, idx) => (
+                    <li key={idx}>
+                      <div className="digest-preview-item-head">
+                        {it.url ? (
+                          <a href={it.url} target="_blank" rel="noreferrer">
+                            {it.title}
+                          </a>
+                        ) : (
+                          <strong>{it.title}</strong>
+                        )}
+                        {it.score != null && Number.isFinite(it.score) && (
+                          <span className="badge badge-teal">{Math.round(it.score)}分</span>
+                        )}
+                      </div>
+                      {it.summary && <div className="digest-preview-item-sum">{it.summary}</div>}
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </div>
+            <div className="modal-actions" style={{ flexShrink: 0, marginTop: 14 }}>
+              <button type="button" className="btn" onClick={() => setPreviewData(null)}>
+                关闭
+              </button>
+              <button type="button" className="btn btn-primary" disabled={sending} onClick={() => void handleSendNow()}>
+                {sending ? "推送中…" : "确认立即推送"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
