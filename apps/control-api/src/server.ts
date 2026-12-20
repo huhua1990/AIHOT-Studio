@@ -10,7 +10,6 @@ import fastifyStatic from "@fastify/static";
 import Fastify, { type FastifyInstance } from "fastify";
 import {
   loadBundleFromDir,
-  loadModuleRegistry,
   sha256Buffer,
   type ModuleMeta,
   type ReleaseMeta,
@@ -36,6 +35,19 @@ import { validateBundle, type ValidationReport } from "@aihot-studio/validator";
 import { createBundleFromBlueprint, listBlueprints } from "./blueprints.ts";
 import { aggregateCockpitTotals, collectSceneMetrics, type SceneCockpitMetrics } from "./cockpit.ts";
 import { encryptSecret, generateSidecarToken, loadOrCreateMasterKey, maskSecret, verifyToken } from "./crypto.ts";
+import {
+  deleteCommunityBlueprint,
+  getCommunityBlueprint,
+  installCommunityBlueprintFromUrl,
+  installCommunityModuleFromGit,
+  installCommunityModuleFromJson,
+  listCommunityBlueprints,
+  listEnrichedModules,
+  loadMergedModuleRegistry,
+  MarketplaceError,
+  saveCommunityBlueprint,
+  uninstallCommunityModule,
+} from "./marketplace.ts";
 import {
   collectSceneDigest,
   evaluateOperationalAlerts,
@@ -430,7 +442,21 @@ export async function createControlServer(options: ControlServerOptions): Promis
     await supervisor.stopAll();
   });
 
-  const getRegistry = async () => loadModuleRegistry(options.registryDir);
+  const getRegistry = async () => loadMergedModuleRegistry(options.registryDir, options.dataDir);
+  const getBuiltinBlueprintIds = () => new Set(listBlueprints().map((b) => b.id));
+
+  async function collectSceneModuleUsage(): Promise<Array<{ id: string; enabledModules: string[] }>> {
+    const scenes = await store.listScenes();
+    return Promise.all(
+      scenes.map(async (s) => {
+        const draft = await store.getDraft(s.id);
+        return {
+          id: s.id,
+          enabledModules: draft ? Object.keys(draft.bundle.modules?.enabled ?? {}).sort() : [],
+        };
+      }),
+    );
+  }
 
   async function publishSceneDraft(
     id: string,
@@ -576,15 +602,174 @@ export async function createControlServer(options: ControlServerOptions): Promis
   });
 
   app.get("/api/studio/v1/modules", async () => {
-    const registry = await getRegistry();
-    return {
-      modules: Object.values(registry).sort((a, b) => a.name.localeCompare(b.name)),
-    };
+    const usage = await collectSceneModuleUsage();
+    const modules = await listEnrichedModules(options.registryDir, options.dataDir, usage);
+    return { modules };
   });
 
-  app.get("/api/studio/v1/blueprints", async () => ({
-    blueprints: listBlueprints(),
-  }));
+  app.post("/api/studio/v1/modules/install", async (req, reply) => {
+    const body = (req.body ?? {}) as {
+      mode?: "git" | "json";
+      gitUrl?: string;
+      ref?: string;
+      subDir?: string;
+      meta?: unknown;
+    };
+    try {
+      if (body.mode === "git" || (!body.mode && body.gitUrl)) {
+        if (!body.gitUrl?.trim()) {
+          return reply.code(400).send({ error: "请填写 Git 仓库地址" });
+        }
+        const mod = await installCommunityModuleFromGit(options.dataDir, options.registryDir, {
+          gitUrl: body.gitUrl,
+          ref: body.ref,
+          subDir: body.subDir,
+        });
+        return reply.code(201).send({ module: mod });
+      }
+      const rawMeta = body.meta;
+      if (!rawMeta) {
+        return reply.code(400).send({ error: "请提供 module-meta.json 内容" });
+      }
+      const mod = await installCommunityModuleFromJson(options.dataDir, options.registryDir, rawMeta);
+      return reply.code(201).send({ module: mod });
+    } catch (err) {
+      if (err instanceof MarketplaceError) {
+        return reply.code(err.status).send({ error: err.message });
+      }
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.delete("/api/studio/v1/modules/:name", async (req, reply) => {
+    const { name } = req.params as { name: string };
+    try {
+      const usage = await collectSceneModuleUsage();
+      const usedBy = usage.filter((u) => u.enabledModules.includes(name)).map((u) => u.id);
+      await uninstallCommunityModule(options.dataDir, options.registryDir, name, usedBy);
+      return { ok: true };
+    } catch (err) {
+      if (err instanceof MarketplaceError) {
+        return reply.code(err.status).send({ error: err.message });
+      }
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.get("/api/studio/v1/blueprints", async () => {
+    const builtin = listBlueprints().map((bp) => ({ ...bp, origin: "builtin" as const }));
+    const community = (await listCommunityBlueprints(options.dataDir)).map((rec) => rec.meta);
+    return { blueprints: [...builtin, ...community] };
+  });
+
+  app.post("/api/studio/v1/blueprints/install", async (req, reply) => {
+    const body = (req.body ?? {}) as {
+      mode?: "url" | "json";
+      url?: string;
+      id?: string;
+      name?: string;
+      tagline?: string;
+      description?: string;
+      accent?: "teal" | "emerald" | "amber" | "vermilion";
+      bundle?: SerializedSceneBundle | { bundle: SerializedSceneBundle };
+    };
+    try {
+      const registry = await getRegistry();
+      const reservedIds = getBuiltinBlueprintIds();
+      if (body.mode === "url" || (!body.mode && body.url)) {
+        if (!body.url?.trim()) {
+          return reply.code(400).send({ error: "请填写蓝图 JSON 地址" });
+        }
+        const rec = await installCommunityBlueprintFromUrl(
+          options.dataDir,
+          body.url,
+          registry,
+          reservedIds,
+          sourceFetch,
+        );
+        return reply.code(201).send({ blueprint: rec.meta });
+      }
+      const raw = body.bundle;
+      if (!raw || typeof raw !== "object") {
+        return reply.code(400).send({ error: "请提供场景蓝图 JSON 内容" });
+      }
+      const serialized = ("bundle" in raw && raw.bundle && typeof raw.bundle === "object"
+        ? raw.bundle
+        : raw) as SerializedSceneBundle;
+      const rec = await saveCommunityBlueprint(
+        options.dataDir,
+        {
+          id: body.id,
+          name: body.name || serialized.site?.SITE?.name || "社区蓝图",
+          tagline: body.tagline,
+          description: body.description,
+          accent: body.accent,
+          bundle: serialized,
+        },
+        registry,
+        reservedIds,
+      );
+      return reply.code(201).send({ blueprint: rec.meta });
+    } catch (err) {
+      if (err instanceof MarketplaceError) {
+        return reply.code(err.status).send({ error: err.message });
+      }
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.post("/api/studio/v1/scenes/:id/save-blueprint", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = (req.body ?? {}) as {
+      blueprintId?: string;
+      name?: string;
+      tagline?: string;
+      description?: string;
+      accent?: "teal" | "emerald" | "amber" | "vermilion";
+    };
+    const [scene, draft, registry] = await Promise.all([
+      store.getScene(id),
+      store.getDraft(id),
+      getRegistry(),
+    ]);
+    if (!scene || !draft) return reply.code(404).send({ error: "Scene not found" });
+
+    try {
+      const rec = await saveCommunityBlueprint(
+        options.dataDir,
+        {
+          id: body.blueprintId,
+          name: body.name?.trim() || `${scene.displayName} 蓝图`,
+          tagline: body.tagline,
+          description: body.description,
+          accent: body.accent,
+          savedFromSceneId: scene.id,
+          bundle: structuredClone(draft.bundle),
+        },
+        registry,
+        getBuiltinBlueprintIds(),
+      );
+      return reply.code(201).send({ blueprint: rec.meta });
+    } catch (err) {
+      if (err instanceof MarketplaceError) {
+        return reply.code(err.status).send({ error: err.message });
+      }
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  app.delete("/api/studio/v1/blueprints/:blueprintId", async (req, reply) => {
+    const { blueprintId } = req.params as { blueprintId: string };
+    try {
+      await deleteCommunityBlueprint(options.dataDir, blueprintId, getBuiltinBlueprintIds());
+      return { ok: true };
+    } catch (err) {
+      if (err instanceof MarketplaceError) {
+        return reply.code(err.status).send({ error: err.message });
+      }
+      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
 
   app.get("/api/studio/v1/scenes", async () => {
     const [scenes, registry] = await Promise.all([store.listScenes(), getRegistry()]);
@@ -736,13 +921,30 @@ export async function createControlServer(options: ControlServerOptions): Promis
         return reply.code(400).send({ error: "blueprintId is required for blueprint mode" });
       }
       try {
-        bundle = createBundleFromBlueprint(blueprintId, {
-          sceneId,
-          domain,
-          name: body.name?.trim(),
-          subject: body.subject?.trim(),
-          engineVersion: body.engineVersion?.trim() || "1.0.0",
-        });
+        const communityBp = await getCommunityBlueprint(options.dataDir, blueprintId);
+        if (communityBp) {
+          bundle = deserializeBundle(structuredClone(communityBp.bundle));
+          bundle.manifest.sceneId = sceneId;
+          bundle.manifest.domain = domain;
+          bundle.manifest.engineVersion = body.engineVersion?.trim() || bundle.manifest.engineVersion || "1.0.0";
+          if (body.name?.trim()) {
+            bundle.site.SITE.name = body.name.trim();
+            bundle.site.SITE.organization = { ...bundle.site.SITE.organization, name: body.name.trim() };
+          }
+          if (body.subject?.trim()) {
+            bundle.site.SITE.subject = body.subject.trim();
+          }
+          bundle.site.SITE.defaultUrl = `https://${domain}`;
+          bundle.site.SITE.mcpPrefix = sceneId.replace(/[^a-z0-9]/g, "") || "myhot";
+        } else {
+          bundle = createBundleFromBlueprint(blueprintId, {
+            sceneId,
+            domain,
+            name: body.name?.trim(),
+            subject: body.subject?.trim(),
+            engineVersion: body.engineVersion?.trim() || "1.0.0",
+          });
+        }
       } catch (err) {
         return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
       }

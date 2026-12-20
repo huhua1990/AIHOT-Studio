@@ -34,6 +34,29 @@ export function ModulesSecretsTab({
   const [secVal, setSecVal] = useState("");
   const [savingSecret, setSavingSecret] = useState(false);
 
+  // Save as community blueprint modal
+  const [bpModalOpen, setBpModalOpen] = useState(false);
+  const [bpName, setBpName] = useState(`${bundle.site.SITE.name} 蓝图`);
+  const [bpDesc, setBpDesc] = useState(bundle.site.SITE.description || "");
+  const [savingBp, setSavingBp] = useState(false);
+
+  async function handleSaveAsBlueprint(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingBp(true);
+    try {
+      const res = await studioApi.saveSceneAsBlueprint(sceneId, {
+        name: bpName.trim(),
+        description: bpDesc.trim(),
+      });
+      setBpModalOpen(false);
+      onNotify(`已保存为社区蓝图「${res.blueprint.name}」，可在「插件库 → 行业蓝图市场」复用`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSavingBp(false);
+    }
+  }
+
   // Scene auto-distribution state
   const [channels, setChannels] = useState<NotificationChannelView[]>([]);
   const [delivery, setDelivery] = useState<SceneDeliveryConfig | null>(null);
@@ -254,9 +277,22 @@ export function ModulesSecretsTab({
             <h3 style={{ fontSize: 16 }}>实例密钥</h3>
             <InfoTip content="采用 AES-256-GCM 加密存储，保存后永久脱敏展示。" />
           </div>
-          <a className="btn btn-sm" href={studioApi.exportUrl(sceneId)} download>
-            导出场景包（JSON）
-          </a>
+          <div className="chip-row" style={{ flexWrap: "nowrap" }}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                setBpName(`${bundle.site.SITE.name} 蓝图`);
+                setBpDesc(bundle.site.SITE.description || "");
+                setBpModalOpen(true);
+              }}
+            >
+              保存为社区蓝图
+            </button>
+            <a className="btn btn-sm" href={studioApi.exportUrl(sceneId)} download>
+              导出场景包（JSON）
+            </a>
+          </div>
         </div>
 
         <form onSubmit={saveSecret} className="form-grid">
@@ -487,6 +523,50 @@ export function ModulesSecretsTab({
                 {sending ? "推送中…" : "确认立即推送"}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {bpModalOpen && (
+        <div className="modal-backdrop" onClick={() => setBpModalOpen(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>保存为社区蓝图</h2>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setBpModalOpen(false)}>
+                关闭
+              </button>
+            </div>
+            <form onSubmit={handleSaveAsBlueprint} className="form-grid">
+              <div className="field full">
+                <label>蓝图名称</label>
+                <input
+                  className="input"
+                  value={bpName}
+                  onChange={(e) => setBpName(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="field full">
+                <label>蓝图简介</label>
+                <textarea
+                  className="textarea"
+                  style={{ minHeight: 80, fontFamily: "var(--sans)" }}
+                  value={bpDesc}
+                  onChange={(e) => setBpDesc(e.target.value)}
+                />
+              </div>
+              <div className="field full" style={{ fontSize: 12, color: "var(--ink-muted)" }}>
+                保存时会自动剔除所有实例密钥，仅保留纯配置、信源与提示词。
+              </div>
+              <div className="field full modal-actions">
+                <button type="button" className="btn" onClick={() => setBpModalOpen(false)}>
+                  取消
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={savingBp}>
+                  {savingBp ? "保存中…" : "确认保存蓝图"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

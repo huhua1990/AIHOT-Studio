@@ -1,0 +1,40 @@
+{
+  "name": "nba",
+  "packageName": "@aihot/nba",
+  "version": "1.0.0",
+  "displayName": "NBA 赛况与榜单",
+  "description": "提供 NBA 赛程比分、球队战绩榜、球员数据、热点讨论与 AI 赛后简报页面",
+  "engineCompat": ">=1.0.0",
+  "entries": {
+    "module": "@aihot/nba/module",
+    "server": "@aihot/nba/server",
+    "web": "@aihot/nba/web"
+  },
+  "exports": {
+    "module": "nbaModule",
+    "server": "nbaServerModule",
+    "web": "nbaWebModule"
+  },
+  "envKeys": [],
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "season": {
+        "type": "string",
+        "description": "默认展示赛季（如 2025-26）",
+        "default": "2025-26"
+      },
+      "provider": {
+        "type": "string",
+        "description": "赛况数据源标识",
+        "default": "espn"
+      },
+      "syncCron": {
+        "type": "string",
+        "description": "赛程与战绩同步 Cron 表达式（Asia/Shanghai）",
+        "default": "*/15 * * * *"
+      }
+    },
+    "required": []
+  }
+}

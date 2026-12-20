@@ -33,6 +33,10 @@ export interface BlueprintMeta {
   sourceCount: number;
   promptCount: number;
   accent: "teal" | "emerald" | "amber" | "vermilion";
+  origin?: "builtin" | "community";
+  createdAt?: string;
+  sourceUrl?: string;
+  savedFromSceneId?: string;
 }
 
 export interface ModuleMeta {
@@ -43,6 +47,12 @@ export interface ModuleMeta {
   description: string;
   engineCompat: string;
   envKeys: string[];
+  origin?: "builtin" | "community";
+  usedByScenes?: string[];
+  installedAt?: string;
+  gitUrl?: string;
+  gitRef?: string;
+  subDir?: string;
   configSchema: {
     type: "object";
     properties?: Record<
@@ -499,6 +509,42 @@ export const studioApi = {
   getCockpit: () => reqJson<CockpitReport>("/api/studio/v1/cockpit"),
   listModules: () => reqJson<{ modules: ModuleMeta[] }>("/api/studio/v1/modules"),
   listBlueprints: () => reqJson<{ blueprints: BlueprintMeta[] }>("/api/studio/v1/blueprints"),
+  installModule: (payload: {
+    mode: "git" | "json";
+    gitUrl?: string;
+    ref?: string;
+    subDir?: string;
+    meta?: unknown;
+  }) =>
+    reqJson<{ module: ModuleMeta }>("/api/studio/v1/modules/install", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  uninstallModule: (name: string) =>
+    reqJson<{ ok: boolean }>(`/api/studio/v1/modules/${encodeURIComponent(name)}`, { method: "DELETE" }),
+  installBlueprint: (payload: {
+    mode: "url" | "json";
+    url?: string;
+    id?: string;
+    name?: string;
+    tagline?: string;
+    description?: string;
+    bundle?: unknown;
+  }) =>
+    reqJson<{ blueprint: BlueprintMeta }>("/api/studio/v1/blueprints/install", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  saveSceneAsBlueprint: (
+    sceneId: string,
+    payload: { blueprintId?: string; name?: string; tagline?: string; description?: string },
+  ) =>
+    reqJson<{ blueprint: BlueprintMeta }>(`/api/studio/v1/scenes/${encodeURIComponent(sceneId)}/save-blueprint`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteBlueprint: (blueprintId: string) =>
+    reqJson<{ ok: boolean }>(`/api/studio/v1/blueprints/${encodeURIComponent(blueprintId)}`, { method: "DELETE" }),
   listScenes: () => reqJson<{ scenes: SceneSummary[] }>("/api/studio/v1/scenes"),
   getScene: (id: string) => reqJson<SceneDetailResponse>(`/api/studio/v1/scenes/${encodeURIComponent(id)}`),
   createScene: (payload: Record<string, unknown>) =>

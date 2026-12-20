@@ -117,7 +117,14 @@ export function App() {
         />
       )}
 
-      {view === "modules" && <ModuleCatalog modules={modules} />}
+      {view === "modules" && (
+        <ModuleCatalog
+          modules={modules}
+          onRefresh={refresh}
+          onNotify={notify}
+          onCreateFromBlueprint={(blueprintId) => setNewModal({ open: true, mode: "blueprint", blueprintId })}
+        />
+      )}
 
       {view === "audit" && (
         <AuditHostsView scenes={scenes} onRefresh={refresh} onOpenScene={openScene} onNotify={notify} />
