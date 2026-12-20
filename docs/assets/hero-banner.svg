@@ -15,7 +15,12 @@
     </radialGradient>
     <linearGradient id="sealGrad" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#14717d"/>
-      <stop offset="100%" stop-color="#0a464e"/>
+      <stop offset="55%" stop-color="#0f5c66"/>
+      <stop offset="100%" stop-color="#093d44"/>
+    </linearGradient>
+    <linearGradient id="sparkGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ec6b47"/>
+      <stop offset="100%" stop-color="#c84b31"/>
     </linearGradient>
     <linearGradient id="lineGrad" x1="0%" y1="0%" x2="100%" y2="0%">
       <stop offset="0%" stop-color="#0f5c66" stop-opacity="0"/>
@@ -40,10 +45,15 @@
   <!-- Left Brand Block -->
   <g transform="translate(64, 54)">
     <rect x="0" y="0" width="54" height="54" rx="14" fill="url(#sealGrad)" filter="url(#cardShadow)"/>
-    <rect x="5" y="5" width="44" height="44" rx="10" fill="none" stroke="#f6f3ed" stroke-opacity="0.32" stroke-width="1"/>
-    <text x="27" y="37" text-anchor="middle" fill="#f6f3ed" font-family="Georgia, 'Songti SC', serif" font-size="30" font-weight="700">S</text>
+    <rect x="5" y="5" width="44" height="44" rx="10" fill="none" stroke="#f6f3ed" stroke-opacity="0.24" stroke-width="1"/>
+    <g transform="scale(1.6875)">
+      <rect x="7" y="7.5" width="7.2" height="7.2" rx="2" fill="#f6f3ed" fill-opacity="0.95"/>
+      <rect x="7" y="17.3" width="7.2" height="7.2" rx="2" fill="#f6f3ed" fill-opacity="0.62"/>
+      <rect x="16.8" y="17.3" width="7.2" height="7.2" rx="2" fill="#f6f3ed" fill-opacity="0.88"/>
+      <path d="M20.9 5.6L22.25 9.6L26.25 10.95L22.25 12.3L20.9 16.3L19.55 12.3L15.55 10.95L19.55 9.6Z" fill="url(#sparkGrad)"/>
+    </g>
 
-    <text x="72" y="39" fill="#17191a" font-family="Georgia, 'Noto Serif SC', 'Songti SC', serif" font-size="44" font-weight="700" letter-spacing="-0.8">AIHOT Studio</text>
+    <text x="72" y="39" fill="#17191a" font-family="Georgia, 'Noto Serif SC', 'Songti SC', serif" font-size="44" font-weight="700" letter-spacing="-0.8">AIHOT <tspan fill="#0f5c66">Studio</tspan></text>
 
     <text x="2" y="92" fill="#373c3f" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="21" font-weight="600">面向 AIHOT 的自动化全场景编排与运营控制面</text>
     <text x="2" y="122" fill="#6b7275" font-family="-apple-system, 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="14.5">场景工坊 · 插件库 · 驾驶舱 — 一套零改动底座，一键起停 N 个行业热点站</text>

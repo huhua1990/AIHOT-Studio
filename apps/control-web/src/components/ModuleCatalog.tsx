@@ -212,12 +212,19 @@ export function ModuleCatalog({ modules, onRefresh, onNotify, onCreateFromBluepr
   return (
     <div className="page-wrap">
       <header className="page-head">
-        <div className="page-head-title">
-          <h1>插件库</h1>
-          <InfoTip
-            title="开放插件与蓝图生态"
-            content="统一管理官方内置与社区安装的公共模块和行业蓝图。外部插件与蓝图强制隔离在 .data/studio/community/ 目录，安装前经过 Schema 与兼容性校验，卸载前检测场景引用保护。"
-          />
+        <div className="page-head-main">
+          <span className="page-eyebrow">
+            <span className="page-eyebrow-dot" aria-hidden="true" />
+            ECOSYSTEM · 插件与蓝图
+          </span>
+          <div className="page-head-title">
+            <h1>插件库</h1>
+            <InfoTip
+              title="开放插件与蓝图生态"
+              content="统一管理官方内置与社区安装的公共模块和行业蓝图。外部插件与蓝图强制隔离在 .data/studio/community/ 目录，安装前经过 Schema 与兼容性校验，卸载前检测场景引用保护。"
+            />
+          </div>
+          <p className="page-subtitle">内置与社区扩展隔离托管，一键复用行业模板与业务模块</p>
         </div>
         <div className="chip-row" style={{ alignItems: "center", gap: 10, flexWrap: "nowrap" }}>
           <div className="inline-tabs" role="tablist">

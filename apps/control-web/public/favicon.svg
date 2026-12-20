@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="AIHOT Studio">
+  <defs>
+    <linearGradient id="sealGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#14717d" />
+      <stop offset="55%" stop-color="#0f5c66" />
+      <stop offset="100%" stop-color="#093d44" />
+    </linearGradient>
+    <linearGradient id="sparkGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ec6b47" />
+      <stop offset="100%" stop-color="#c84b31" />
+    </linearGradient>
+  </defs>
+  <rect x="0.5" y="0.5" width="31" height="31" rx="8" fill="url(#sealGrad)" />
+  <rect x="2.75" y="2.75" width="26.5" height="26.5" rx="6" fill="none" stroke="#f6f3ed" stroke-opacity="0.24" stroke-width="1" />
+  <rect x="7" y="7.5" width="7.2" height="7.2" rx="2" fill="#f6f3ed" fill-opacity="0.95" />
+  <rect x="7" y="17.3" width="7.2" height="7.2" rx="2" fill="#f6f3ed" fill-opacity="0.62" />
+  <rect x="16.8" y="17.3" width="7.2" height="7.2" rx="2" fill="#f6f3ed" fill-opacity="0.88" />
+  <path
+    d="M20.9 5.6L22.25 9.6L26.25 10.95L22.25 12.3L20.9 16.3L19.55 12.3L15.55 10.95L19.55 9.6Z"
+    fill="url(#sparkGrad)"
+  />
+</svg>

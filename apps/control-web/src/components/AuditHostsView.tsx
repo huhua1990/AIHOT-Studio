@@ -322,12 +322,19 @@ export function AuditHostsView({ scenes, onRefresh, onOpenScene, onNotify }: Aud
   return (
     <div className="page-wrap">
       <header className="page-head">
-        <div className="page-head-title">
-          <h1>驾驶舱</h1>
-          <InfoTip
-            title="双模运维中心"
-            content="统一纳管「本机进程（无 Docker）」与「Docker 容器」两种运行方式：上方直接查看并运维所有运行场景，下方维护宿主机节点与发版前兼容性巡检。"
-          />
+        <div className="page-head-main">
+          <span className="page-eyebrow">
+            <span className="page-eyebrow-dot" aria-hidden="true" />
+            OPERATIONS COCKPIT · 双模运维
+          </span>
+          <div className="page-head-title">
+            <h1>驾驶舱</h1>
+            <InfoTip
+              title="双模运维中心"
+              content="统一纳管「本机进程（无 Docker）」与「Docker 容器」两种运行方式：上方直接查看并运维所有运行场景，下方维护宿主机节点与发版前兼容性巡检。"
+            />
+          </div>
+          <p className="page-subtitle">实时观测跨场景抓取、精选与费用，零命令行一键启停</p>
         </div>
         <div className="page-head-meta">
           <div className="nav-pills" style={{ padding: 3 }}>

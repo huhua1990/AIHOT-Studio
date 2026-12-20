@@ -44,6 +44,8 @@ export function SceneOverview({
   const [startingId, setStartingId] = useState<string | null>(null);
   const [blueprints, setBlueprints] = useState<BlueprintMeta[]>([]);
   const moduleMap = new Map(modules.map((m) => [m.name, m]));
+  const runningCount = scenes.filter((s) => s.heartbeat?.phase === "applied").length;
+  const totalSources = scenes.reduce((sum, s) => sum + (s.sourceCount || 0), 0);
 
   useEffect(() => {
     let active = true;
@@ -78,21 +80,37 @@ export function SceneOverview({
   return (
     <div className="page-wrap">
       <header className="page-head">
-        <div className="page-head-title">
-          <h1>场景工坊</h1>
-          <InfoTip
-            title="多场景统一编排"
-            content={
-              <>
-                在此统一管理所有行业站点。每次发布会自动计算最小生效级别：信源变更走 <strong>L1</strong>{" "}
-                零重启热同步，提示词走 <strong>L2</strong> 轻量切换，品牌与模块走 <strong>L3</strong> 增量构建。
-              </>
-            }
-          />
+        <div className="page-head-main">
+          <span className="page-eyebrow">
+            <span className="page-eyebrow-dot" aria-hidden="true" />
+            SCENE WORKSHOP · 多站编排
+          </span>
+          <div className="page-head-title">
+            <h1>场景工坊</h1>
+            <InfoTip
+              title="多场景统一编排"
+              content={
+                <>
+                  在此统一管理所有行业站点。每次发布会自动计算最小生效级别：信源变更走 <strong>L1</strong>{" "}
+                  零重启热同步，提示词走 <strong>L2</strong> 轻量切换，品牌与模块走 <strong>L3</strong> 增量构建。
+                </>
+              }
+            />
+          </div>
+          <p className="page-subtitle">零侵入统一编排多行业热点站点，发布自动分级 L1 / L2 / L3</p>
         </div>
         {scenes.length > 0 && (
           <div className="page-head-meta">
-            <span className="badge badge-neutral">共 {scenes.length} 个</span>
+            <div className="head-stats-bar" aria-label="场景运行摘要">
+              <span className="head-stat">
+                <span className={`head-stat-dot ${runningCount > 0 ? "is-live" : ""}`} aria-hidden="true" />
+                运行中 <strong>{runningCount}/{scenes.length}</strong>
+              </span>
+              <span className="head-stat-sep" aria-hidden="true" />
+              <span className="head-stat">
+                <strong>{totalSources}</strong> 活跃信源
+              </span>
+            </div>
           </div>
         )}
       </header>
