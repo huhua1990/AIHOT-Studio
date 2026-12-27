@@ -17,7 +17,7 @@ export interface AuditHostsViewProps {
   onNotify: (msg: string, isError?: boolean) => void;
 }
 
-type RuntimeFilter = "all" | "local" | "docker";
+type RuntimeFilter = "all" | "local" | "docker" | "multitenant";
 
 const PHASE_LABELS: Record<string, string> = {
   applied: "运行中",
@@ -36,7 +36,8 @@ function formatTime(iso?: string): string {
   return iso.replace("T", " ").slice(0, 19);
 }
 
-function getRuntimeBadge(mode?: "local" | "docker") {
+function getRuntimeBadge(mode?: "local" | "docker" | "multitenant") {
+  if (mode === "multitenant") return { label: "多租户共享", className: "badge-L1" };
   if (mode === "local") return { label: "本机进程", className: "badge-teal" };
   if (mode === "docker") return { label: "Docker 容器", className: "badge-L2" };
   return { label: "未接入", className: "badge-neutral" };
@@ -78,7 +79,10 @@ export function AuditHostsView({ scenes, onRefresh, onOpenScene, onNotify }: Aud
   const [hostId, setHostId] = useState("");
   const [label, setLabel] = useState("");
   const [hostKind, setHostKind] = useState<"local" | "ssh">("ssh");
-  const [hostRuntimeMode, setHostRuntimeMode] = useState<"local" | "docker">("docker");
+  const [hostRuntimeMode, setHostRuntimeMode] = useState<"local" | "docker" | "multitenant">("docker");
+  const [mtApiUrl, setMtApiUrl] = useState("http://127.0.0.1:3100");
+  const [mtDatabaseUrl, setMtDatabaseUrl] = useState("");
+  const [mtControlToken, setMtControlToken] = useState("");
   const [sshHost, setSshHost] = useState("");
   const [sshUser, setSshUser] = useState("root");
   const [sshPort, setSshPort] = useState("22");
@@ -238,6 +242,9 @@ export function AuditHostsView({ scenes, onRefresh, onOpenScene, onNotify }: Aud
     setPgAdminUrl(h.pgAdminUrl ?? "");
     setPgContainer(h.pgContainer ?? "");
     setPortRangeStart(String(h.portRangeStart ?? 3001));
+    setMtApiUrl(h.mtApiUrl ?? "http://127.0.0.1:3100");
+    setMtDatabaseUrl(h.mtDatabaseUrl ?? "");
+    setMtControlToken(h.mtControlToken ?? "");
     setHostModalOpen(true);
   }
 
@@ -256,6 +263,9 @@ export function AuditHostsView({ scenes, onRefresh, onOpenScene, onNotify }: Aud
     setPgAdminUrl("");
     setPgContainer("");
     setPortRangeStart("3001");
+    setMtApiUrl("http://127.0.0.1:3100");
+    setMtDatabaseUrl("");
+    setMtControlToken("");
   }
 
   async function saveHost(e: React.FormEvent) {
@@ -273,6 +283,16 @@ export function AuditHostsView({ scenes, onRefresh, onOpenScene, onNotify }: Aud
               pgAdminUrl: pgAdminUrl.trim() || undefined,
               pgContainer: pgContainer.trim() || undefined,
               portRangeStart: Number(portRangeStart) || 3001,
+            }
+          : {}),
+        ...(hostRuntimeMode === "multitenant"
+          ? {
+              engineRepoPath: engineRepoPath.trim() || undefined,
+              mtApiUrl: mtApiUrl.trim() || undefined,
+              mtDatabaseUrl: mtDatabaseUrl.trim() || undefined,
+              mtControlToken: mtControlToken.trim() || undefined,
+              pgContainer: pgContainer.trim() || undefined,
+              portRangeStart: Number(portRangeStart) || 3100,
             }
           : {}),
         ...(hostKind === "ssh"
@@ -341,6 +361,7 @@ export function AuditHostsView({ scenes, onRefresh, onOpenScene, onNotify }: Aud
             {(
               [
                 { key: "all", label: "全部" },
+                { key: "multitenant", label: "多租户共享" },
                 { key: "local", label: "本机进程" },
                 { key: "docker", label: "Docker 容器" },
               ] as const
@@ -808,8 +829,12 @@ export function AuditHostsView({ scenes, onRefresh, onOpenScene, onNotify }: Aud
                 <select
                   className="select"
                   value={hostRuntimeMode}
-                  onChange={(e) => setHostRuntimeMode(e.target.value === "local" ? "local" : "docker")}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setHostRuntimeMode(v === "multitenant" ? "multitenant" : v === "local" ? "local" : "docker");
+                  }}
                 >
+                  <option value="multitenant">多租户共享引擎（高密度）</option>
                   <option value="local">本机进程（无 Docker）</option>
                   <option value="docker">Docker 容器</option>
                 </select>
@@ -909,6 +934,59 @@ export function AuditHostsView({ scenes, onRefresh, onOpenScene, onNotify }: Aud
                       value={pgContainer}
                       onChange={(e) => setPgContainer(e.target.value)}
                       placeholder="如：aihot-dev-db"
+                    />
+                  </div>
+                </>
+              )}
+              {hostRuntimeMode === "multitenant" && (
+                <>
+                  <div className="field full">
+                    <label>
+                      多租户引擎 API 地址
+                      <InfoTip content="指向运行 AIHOT multi-tenant 分支的唯一共享 mt-api 地址，新建/发布场景将秒级热推至此引擎。" />
+                    </label>
+                    <input
+                      className="input mono"
+                      value={mtApiUrl}
+                      onChange={(e) => setMtApiUrl(e.target.value)}
+                      placeholder="http://127.0.0.1:3100"
+                    />
+                  </div>
+                  <div className="field full">
+                    <label>共享 PostgreSQL 数据库连接（Schema-per-Scene）</label>
+                    <input
+                      className="input mono"
+                      value={mtDatabaseUrl}
+                      onChange={(e) => setMtDatabaseUrl(e.target.value)}
+                      placeholder="postgres://aihot:aihot@127.0.0.1:5432/aihot_mt"
+                    />
+                  </div>
+                  <div className="field">
+                    <label>控制令牌（选填）</label>
+                    <input
+                      className="input mono"
+                      type="password"
+                      value={mtControlToken}
+                      onChange={(e) => setMtControlToken(e.target.value)}
+                      placeholder="与 MT_CONTROL_TOKEN 一致"
+                    />
+                  </div>
+                  <div className="field">
+                    <label>PG 容器名（选填）</label>
+                    <input
+                      className="input mono"
+                      value={pgContainer}
+                      onChange={(e) => setPgContainer(e.target.value)}
+                      placeholder="如：aihot-dev-db"
+                    />
+                  </div>
+                  <div className="field full">
+                    <label>AIHOT multi-tenant 引擎目录（选填，用于自动拉起）</label>
+                    <input
+                      className="input mono"
+                      value={engineRepoPath}
+                      onChange={(e) => setEngineRepoPath(e.target.value)}
+                      placeholder="/Users/huhua/study/ai/AIHOT"
                     />
                   </div>
                 </>

@@ -148,7 +148,7 @@ export interface HeartbeatRecord {
   appliedManifestHash: string;
   phase: SidecarPhase;
   message?: string;
-  runtimeMode?: "docker" | "local";
+  runtimeMode?: "docker" | "local" | "multitenant";
   siteUrl?: string;
   apiPort?: number;
   workerEnabled?: boolean;

@@ -263,6 +263,6 @@ flowchart TB
 
 在进入 Phase 4.1 编码前，请确认以下 3 项边界：
 
-1. **分支策略**：确认在 `/Users/huhua/study/ai/AIHOT` 中基于 `dev` 新建 `multi-tenant` 分支（不动原 `dev` 分支）。
+1. **分支策略**：已确认在 `/Users/huhua/study/ai/AIHOT` 中基于 **`main-dev`（`785c432`）** 新建 `multi-tenant` 分支（不动原 `main-dev` / `dev` 分支）。
 2. **默认池大小**：确认 `mt-api` `DATABASE_POOL_MAX=12`、`mt-worker` `DATABASE_POOL_MAX=8`、`pg-boss` `max=4`（合计 **24 条** 连接，默认 PG 100 上限下仍有 76 条安全余量）。
 3. **推进顺序**：按 **Phase 4.1 → 4.2 → 4.3 → 4.4** 逐阶段提交并附带自动化防串库与 20 场景压测报告。

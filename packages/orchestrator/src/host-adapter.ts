@@ -7,12 +7,15 @@ export interface HostConfig {
   id: string;
   label: string;
   kind: "local" | "ssh";
-  runtimeMode?: "docker" | "local";
+  runtimeMode?: "docker" | "local" | "multitenant";
   engineRepoPath?: string;
   engineRef?: string;
   pgAdminUrl?: string;
   pgContainer?: string;
   portRangeStart?: number;
+  mtApiUrl?: string;
+  mtControlToken?: string;
+  mtDatabaseUrl?: string;
   sshHost?: string;
   sshUser?: string;
   sshPort?: number;

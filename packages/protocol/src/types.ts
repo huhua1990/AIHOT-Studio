@@ -41,7 +41,7 @@ export interface SidecarStatusReport {
   level?: DiffLevel;
   message?: string;
   logExcerpt?: string;
-  runtimeMode?: "docker" | "local";
+  runtimeMode?: "docker" | "local" | "multitenant";
   siteUrl?: string;
   apiPort?: number;
   workerEnabled?: boolean;

@@ -55,7 +55,13 @@ import {
   sendNotification,
   type NotificationMessage,
 } from "./notifications.ts";
-import { comparePromptVariants, runPromptTest } from "./prompt-playground.ts";
+import {
+  buildMtSyncPayload,
+  deriveMtSchema,
+  LocalMultiTenantSupervisor,
+  MultiTenantClient,
+} from "./multitenant-client.ts";
+import { runPromptTest, comparePromptVariants } from "./prompt-playground.ts";
 import { allocateScenePort, buildSceneDatabaseUrl, deriveSceneDbName, LocalRuntimeSupervisor } from "./runtime-supervisor.ts";
 import { discoverSourcesForScene } from "./source-discovery.ts";
 import { checkSourcesHealth } from "./source-health.ts";
@@ -88,6 +94,7 @@ export interface ControlServerOptions {
   disableScheduler?: boolean;
   notificationFetch?: typeof fetch;
   sourceFetch?: typeof fetch;
+  mtFetch?: typeof fetch;
 }
 
 interface CompileResult {
@@ -196,8 +203,10 @@ export async function createControlServer(options: ControlServerOptions): Promis
   const masterKey = await loadOrCreateMasterKey(options.dataDir, options.masterKey);
   const bus = new SidecarEventBus();
   const supervisor = new LocalRuntimeSupervisor();
+  const mtSupervisor = new LocalMultiTenantSupervisor();
   const notifyFetch = options.notificationFetch ?? fetch;
   const sourceFetch = options.sourceFetch ?? fetch;
+  const mtFetch = options.mtFetch ?? fetch;
 
   const app = Fastify({
     logger: false,
@@ -209,10 +218,17 @@ export async function createControlServer(options: ControlServerOptions): Promis
   async function resolveSceneDbContext(
     scene: SceneRecord,
     hosts?: HostConfig[],
-  ): Promise<{ databaseUrl: string | null; pgContainer?: string }> {
+  ): Promise<{ databaseUrl: string | null; pgContainer?: string; schema?: string }> {
     const hostList = hosts ?? (await store.listHosts());
     const defaultHost = hostList.find((h) => h.id === "local") ?? hostList[0];
     const host = hostList.find((h) => h.id === scene.hostId) ?? defaultHost;
+    if (host?.runtimeMode === "multitenant" && host.mtDatabaseUrl?.trim()) {
+      return {
+        databaseUrl: host.mtDatabaseUrl.trim(),
+        pgContainer: host.pgContainer,
+        schema: deriveMtSchema(scene.id),
+      };
+    }
     const databaseUrl = host?.pgAdminUrl?.trim()
       ? buildSceneDatabaseUrl(host.pgAdminUrl.trim(), deriveSceneDbName(scene.id))
       : null;
@@ -269,7 +285,7 @@ export async function createControlServer(options: ControlServerOptions): Promis
           store.getHeartbeat(scene.id),
           resolveSceneDbContext(scene, hosts),
         ]);
-        const metrics = await collectSceneMetrics(scene.id, dbCtx.databaseUrl, dbCtx.pgContainer);
+        const metrics = await collectSceneMetrics(scene.id, dbCtx.databaseUrl, dbCtx.pgContainer, undefined, dbCtx.schema);
         return { scene, heartbeat, metrics };
       }),
     );
@@ -440,6 +456,7 @@ export async function createControlServer(options: ControlServerOptions): Promis
     }
     bus.closeAll();
     await supervisor.stopAll();
+    await mtSupervisor.stopAll();
   });
 
   const getRegistry = async () => loadMergedModuleRegistry(options.registryDir, options.dataDir);
@@ -587,7 +604,7 @@ export async function createControlServer(options: ControlServerOptions): Promis
           store.getHeartbeat(scene.id),
           resolveSceneDbContext(scene, hosts),
         ]);
-        const metrics = await collectSceneMetrics(scene.id, dbCtx.databaseUrl, dbCtx.pgContainer);
+        const metrics = await collectSceneMetrics(scene.id, dbCtx.databaseUrl, dbCtx.pgContainer, undefined, dbCtx.schema);
         return { metrics, online: hb?.phase === "applied" };
       }),
     );
@@ -1300,8 +1317,68 @@ export async function createControlServer(options: ControlServerOptions): Promis
     const targetHostId = body.hostId?.trim() || scene.hostId || "local";
     const host = hosts.find((h) => h.id === targetHostId) ?? hosts.find((h) => h.id === "local");
     if (!host) return reply.code(400).send({ error: "未找到可用的本机宿主机节点" });
-    if ((host.runtimeMode ?? "docker") !== "local") {
-      return reply.code(400).send({ error: "当前仅支持对「本机进程（无 Docker）」节点执行一键启动" });
+    const mode = host.runtimeMode ?? "docker";
+    if (mode !== "local" && mode !== "multitenant") {
+      return reply.code(400).send({ error: "当前仅支持对「本机进程（无 Docker）」或「多租户共享引擎」节点执行一键启动" });
+    }
+    if (mode === "multitenant") {
+      let autoPublished = false;
+      if (!scene.activeReleaseId) {
+        const pubRes = await publishSceneDraft(id, "Auto-published on start");
+        if (!pubRes.ok) {
+          return reply.code(pubRes.status).send({
+            error: `自动发布失败：${pubRes.error}`,
+            ...(pubRes.validation ? { validation: pubRes.validation } : {}),
+          });
+        }
+        autoPublished = true;
+        scene = (await store.getScene(id))!;
+      }
+      const draft = await store.getDraft(id);
+      if (!draft) return reply.code(404).send({ error: "Draft not found" });
+      const workerEnabled =
+        body.workerEnabled !== undefined ? Boolean(body.workerEnabled) : Boolean(scene.workerEnabled);
+      const mtApiUrl = host.mtApiUrl?.trim() || `http://127.0.0.1:${host.portRangeStart ?? 3100}`;
+      const apiPort = Number(new URL(mtApiUrl).port || host.portRangeStart || 3100);
+      if (host.engineRepoPath?.trim() && host.mtDatabaseUrl?.trim() && !options.mtFetch) {
+        await mtSupervisor.ensureRunning({
+          engineDir: host.engineRepoPath.trim(),
+          scenesRoot: host.scenesRoot,
+          apiPort,
+          databaseUrl: host.mtDatabaseUrl.trim(),
+          controlToken: host.mtControlToken,
+        });
+      }
+      const client = new MultiTenantClient(mtApiUrl, host.mtControlToken ?? "", mtFetch);
+      const syncPayload = buildMtSyncPayload({
+        sceneId: id,
+        domain: scene.domain,
+        version: scene.latestVersion,
+        workerEnabled,
+        bundle: draft.bundle,
+      });
+      const syncRes = await client.syncScene(syncPayload);
+      const now = new Date().toISOString();
+      scene.hostId = host.id;
+      scene.apiPort = apiPort;
+      scene.workerEnabled = workerEnabled;
+      scene.updatedAt = now;
+      await store.saveScene(scene);
+      await store.saveHeartbeat({
+        sceneId: id,
+        appliedReleaseId: scene.activeReleaseId ?? "",
+        appliedVersion: scene.latestVersion,
+        appliedManifestHash: syncRes.schema,
+        phase: "applied",
+        message: `Synced to shared MT engine (${syncRes.schema}) in ${syncRes.elapsedMs}ms`,
+        runtimeMode: "multitenant",
+        siteUrl: mtApiUrl,
+        apiPort,
+        workerEnabled,
+        hostname: os.hostname(),
+        lastSeenAt: now,
+      });
+      return { ok: true, runtimeMode: "multitenant", apiPort, workerEnabled, schema: syncRes.schema, autoPublished };
     }
     if (!host.engineRepoPath?.trim()) {
       return reply.code(400).send({ error: "请先在「运维 → 宿主机管理」编辑本机节点，填写 AIHOT 引擎仓库路径" });
@@ -1405,7 +1482,13 @@ export async function createControlServer(options: ControlServerOptions): Promis
     const fallbackDir = host ? path.join(path.resolve(host.scenesRoot), id) : undefined;
     const sceneDir = hb?.sceneDir ?? fallbackDir;
 
-    await supervisor.stopScene(id, sceneDir);
+    if (hb?.runtimeMode === "multitenant" && host?.mtApiUrl?.trim()) {
+      const client = new MultiTenantClient(host.mtApiUrl.trim(), host.mtControlToken ?? "", mtFetch);
+      await client.setWorker(id, false).catch(() => {});
+      await client.removeScene(id, false).catch(() => {});
+    } else {
+      await supervisor.stopScene(id, sceneDir);
+    }
 
     const now = new Date().toISOString();
     await store.saveHeartbeat({
@@ -1443,7 +1526,16 @@ export async function createControlServer(options: ControlServerOptions): Promis
     const isRunning = hb?.phase === "applied" || supervisor.getManagedState(id) === "running";
     let restarted = false;
 
-    if (isRunning && (hb?.runtimeMode ?? "local") === "local") {
+    if (isRunning && hb?.runtimeMode === "multitenant") {
+      const hosts = await store.listHosts();
+      const host = hosts.find((h) => h.id === (scene.hostId ?? "local")) ?? hosts.find((h) => h.id === "local");
+      if (host?.mtApiUrl?.trim()) {
+        const client = new MultiTenantClient(host.mtApiUrl.trim(), host.mtControlToken ?? "", mtFetch);
+        await client.setWorker(id, enabled);
+        await store.saveHeartbeat({ ...hb, workerEnabled: enabled, lastSeenAt: new Date().toISOString() });
+        restarted = false;
+      }
+    } else if (isRunning && (hb?.runtimeMode ?? "local") === "local") {
       const hosts = await store.listHosts();
       const host = hosts.find((h) => h.id === (scene.hostId ?? "local")) ?? hosts.find((h) => h.id === "local");
       if (host?.engineRepoPath?.trim()) {
@@ -1694,7 +1786,8 @@ export async function createControlServer(options: ControlServerOptions): Promis
     }
     const existingHosts = await store.listHosts();
     const existing = existingHosts.find((h) => h.id === id);
-    const runtimeMode = body.runtimeMode === "local" ? "local" : "docker";
+    const runtimeMode: HostConfig["runtimeMode"] =
+      body.runtimeMode === "multitenant" ? "multitenant" : body.runtimeMode === "local" ? "local" : "docker";
     const host: HostConfig = {
       id,
       label: body.label?.trim() || id,
@@ -1704,6 +1797,9 @@ export async function createControlServer(options: ControlServerOptions): Promis
       ...(body.engineRef?.trim() ? { engineRef: body.engineRef.trim() } : {}),
       ...(body.pgAdminUrl?.trim() ? { pgAdminUrl: body.pgAdminUrl.trim() } : {}),
       ...(body.pgContainer?.trim() ? { pgContainer: body.pgContainer.trim() } : {}),
+      ...(body.mtApiUrl?.trim() ? { mtApiUrl: body.mtApiUrl.trim() } : {}),
+      ...(body.mtControlToken?.trim() ? { mtControlToken: body.mtControlToken.trim() } : {}),
+      ...(body.mtDatabaseUrl?.trim() ? { mtDatabaseUrl: body.mtDatabaseUrl.trim() } : {}),
       ...(body.portRangeStart && Number.isInteger(Number(body.portRangeStart))
         ? { portRangeStart: Number(body.portRangeStart) }
         : {}),
