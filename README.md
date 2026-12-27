@@ -10,9 +10,10 @@
 [![Fastify](https://img.shields.io/badge/Fastify-5-000000?style=flat-square&logo=fastify&logoColor=white)](https://fastify.dev/)
 [![Zero Intrusion](https://img.shields.io/badge/AIHOT-Zero%20Intrusion-0f5c66?style=flat-square)](https://github.com/KKKKhazix/AIHOT)
 [![Catalog](https://img.shields.io/badge/Catalog-14%20Blueprints%20%C2%B7%209%20Plugins-c84b31?style=flat-square)](#5-开放插件生态--行业蓝图市场)
+[![Multi-Tenant](https://img.shields.io/badge/Multi--Tenant-21%20Scenes%20%C2%B7%20395%20MB%20RSS-0f766e?style=flat-square)](#v4-原生多租户引擎与-21-场景实测对比)
 [![Zero CLI](https://img.shields.io/badge/Start%20Flow-Zero--CLI%20One--Click-177245?style=flat-square)](#快速上手)
 
-**[架构总览](#架构总览) · [设计原则](#设计原则) · [核心功能与实拍](#核心功能) · [快速上手](#快速上手) · [文档与致谢](#文档与致谢)**
+**[架构总览](#架构总览) · [v4 多租户引擎](#v4-原生多租户引擎与-21-场景实测对比) · [设计原则](#设计原则) · [核心功能与实拍](#核心功能) · [快速上手](#快速上手) · [文档与致谢](#文档与致谢)**
 
 </div>
 
@@ -20,12 +21,13 @@
 
 > [!NOTE]
 > **给 [KKKKhazix/AIHOT](https://github.com/KKKKhazix/AIHOT) 用户的核心价值**：
-> 不用再为每个新行业拉分支、改几十个配置源码、手动敲命令起停部署、手写推群脚本。**AIHOT Studio v3** 用一套零改动引擎底座，让你在浏览器里 **选蓝图 → 点启动 → 配推群 → 看驾驶舱**，全自动运行并智能运营 N 个完全隔离的垂直行业热点站。
+> 不用再为每个新行业拉分支、改几十个配置源码、手动敲命令起停部署、手写推群脚本。**AIHOT Studio v4** 带来**原生多租户引擎**与零改动控制面，让你在浏览器里 **选蓝图 → 点启动 → 配推群 → 看驾驶舱**，用极低内存密度全自动运行并智能运营 N 个完全隔离的垂直行业热点站。
 
-| 维度 | 传统多分支维护 | **AIHOT Studio v3** |
+| 维度 | 传统多分支维护 | **AIHOT Studio v4** |
 |---|---|---|
 | **新增行业场景** | 拉分支 → 改源码 → 手动部署 | **14 套垂直行业蓝图**（按 4 大领域筛选）/ 分享包 / 分支提取 / AI 生成，30 秒建站 |
-| **起停与 Worker 控制** | 手敲多条终端/Docker 命令 | **零命令行一键起停**（自动建库、检出副本、分配端口、滑动开关 Worker） |
+| **多场景资源与密度** | N 套独立进程与连接池（第 6 站即易打满连接） | **原生多租户 Schema-per-Scene**：21 场景仅 **2 进程 · 24 线程 · 394.7 MB RSS · 6 PG 连接** |
+| **起停与 Worker 控制** | 手敲多条终端/Docker 命令 | **零命令行一键起停**（自动建库/Schema、检出副本、分配端口、滑动开关 Worker） |
 | **调优与信源维护** | 盲改提示词 → 手动找源 → 死链堆积 | **AI 运营副驾驶**：提示词 **A/B 双栏对比** + **AI 发现信源** + **定时巡检自动静默死链** |
 | **内容分发与告警** | 另写定时脚本接机器人 | **5 类全局推送通道**（飞书/钉钉/企微/Telegram/Webhook）+ 日报定时推群 + **3 类运维告警** |
 | **插件与生态扩展** | 跨分支复制黏贴业务代码 | **9 个官方插件模块** + **Git URL / JSON 一键安装社区插件与蓝图** + `create:plugin` 脚手架 |
@@ -48,6 +50,43 @@
 | **`L1`** | 仅信源列表 (`sources.json`) | 差异同步进场景 PostgreSQL（新增/更新/暂停） | **0 重启 · 0 构建** |
 | **`L2`** | 提示词、精选门槛、词典、模型预设 | 切换产物 → 重启 API → 优雅排水重启 Worker | **免构建 · 秒级生效** |
 | **`L3`** | 站名/域名/品牌、页面、启用模块、引擎版本 | 增量构建前端 → 执行迁移 → 原子切换重启 | **先校验后切换** |
+
+---
+
+## v4 原生多租户引擎与 21 场景实测对比
+
+在传统「一场景一进程 + 一库」模式下，同时运行 6 个场景就会产生近 20 个 Node 进程、超过 200 条 OS 线程和 ~1.8 GB 内存开销，且 PostgreSQL 连接池极易触顶。**AIHOT Studio v4**（配套引擎 `multi-tenant` 分支）引入 **Schema-per-Scene** 原生多租户架构：
+
+- **数据层强隔离**：共享单个 PostgreSQL 实例与统一连接池，每个场景独享独立 Schema（`scene_<id>`），并由 `public.mt_scenes` 注册表集中托管；禁用跨 Schema 预编译语句冲突（`prepare: false`），杜绝串库风险。
+- **运行时单进程复用**：只需 **1 个 `mt-api` + 1 个 `mt-worker`** 两个常驻 Node 进程，通过 `AsyncLocalStorage` 绑定当前请求的场景上下文、`Host` 路由与任务队列 `__sceneId`，在 `site/`、`industry/`、提示词覆盖与缓存键层面完全隔离。
+- **毫秒级热重载**：通过 `/internal/mt/scenes/:id/sync` 与 `/worker` 控制接口完成新场景接入、配置热更新（`L1/L2/L3`）与 Worker 开关，**无需重启进程或重新构建前端**。
+- **三模自由共存**：驾驶舱「宿主机管理」同时支持 `本机进程`、`Docker / SSH` 与 **`多租户共享`** 三种运行模式，支持按节点平滑迁移。
+
+以下为本机真实 PostgreSQL 17 环境下的压测对比（旧版 6 场景基线 vs v4 多租户 21 场景实测）：
+
+| 压测指标 | 旧版多进程模式（6 场景基线） | **v4 原生多租户引擎（21 场景实测）** |
+|---|---|---|
+| **在线场景数** | 6（第 6 站触发 `too many clients already`） | **21**（21 Schema × 166 迁移 = **3,486 次**，10.6s 全部完成） |
+| **Node 进程数** | 19 | **2**（`mt-api` + `mt-worker`） |
+| **OS 线程数** | 222 | **24**（`12` + `12`） |
+| **Node 内存 RSS** | 1,811.6 MB（另加 PG 671.5 MB） | **394.7 MB**（`254.3 MB` + `140.4 MB`） |
+| **PG 连接数** | 打满默认上限 | **6**（`aihot-jobs=2`, `postgres.js=4`，受控上限 ≤ 24） |
+| **新增第 21 场景冷接入** | 需独立建库、检出、构建与拉起进程 | **587 ms**（全量建 Schema 均耗时 **529 ms/场景**） |
+| **配置热更新（v2）** | 重启对应 API / Worker | **9 ms**（0 重启 · 0 构建） |
+| **并发 `Host` 隔离校验** | 进程级隔离 | **40 / 40 通过（0 串库）** |
+
+将既有独立场景数据库（如 `aihot_ai`）无损迁移至多租户共享库 `aihot_mt` 只需一行命令：
+
+```bash
+node scripts/migrate-db-to-schema.ts \
+  --scene ai \
+  --source-db postgres://aihot:aihot@127.0.0.1:5432/aihot_ai \
+  --target-db postgres://aihot:aihot@127.0.0.1:5432/aihot_mt \
+  --pg-container aihot-dev-db \
+  --force
+```
+
+详见架构设计文档：[docs/multitenant-engine-design.md](docs/multitenant-engine-design.md)。
 
 ---
 
@@ -262,10 +301,11 @@ docker build -f /path/to/AIHOT-Studio/deploy/base-image/Dockerfile.base -t aihot
 | `npm run dev:api` / `npm run dev:web` | 开发态分别启动后端 API 与 Vite 前端 |
 | `npm run create:plugin -- <name> [--display-name "名称"]` | 生成标准社区插件脚手架（`module-meta.json` / 示例 / README） |
 | `npm run init:local -- --scene <id> --ref <ref> --port <port>` | 初始化无 Docker 本机运行副本 |
+| `node scripts/migrate-db-to-schema.ts --scene <id> --source-db <url> --target-db <url> [--pg-container <name>] [--force]` | 将独立场景 PG 库无损迁移至共享库 `scene_<id>` Schema |
 | `npm run sidecar` | 启动 Sidecar（支持 `RUNTIME_MODE=local` / `docker`） |
 | `npm run studio -- extract / validate / compile` | CLI：无损提取、校验、确定性编译场景包 |
 | `npm run typecheck` | 全仓库 TypeScript 类型检查 |
-| `npm test` | 运行全量 49 项自动化测试 |
+| `npm test` | 运行全量 51 项自动化测试 |
 
 </details>
 
@@ -289,8 +329,8 @@ AIHOT-Studio/
 │   └── validator/        # Schema、提示词引用、正则与跨文件一致性校验
 ├── registry/modules/     # 9 个官方内置插件清单（module-meta.json）
 ├── deploy/               # Docker 基础镜像、共享 PG 17、Caddy 与场景模板
-├── scripts/              # studio.ts CLI、init-local-scene.ts、create-plugin.ts 脚手架
-├── tests/                # 49 项单元与端到端测试套件
+├── scripts/              # studio.ts CLI、init-local-scene.ts、migrate-db-to-schema.ts、create-plugin.ts
+├── tests/                # 51 项单元与端到端测试套件
 └── docs/                 # 架构、规范、协议文档及 SVG/实拍截图资产
 ```
 
@@ -303,6 +343,7 @@ AIHOT-Studio/
 | 文档 | 说明 |
 |---|---|
 | [架构设计](docs/architecture.md) | 总体架构、覆盖挂载策略、数据库设计与上游升级流程 |
+| [多租户引擎架构设计](docs/multitenant-engine-design.md) | v4 Schema-per-Scene 原生多租户架构、上下文隔离与控制协议 |
 | [场景包与模块规范](docs/scene-bundle-spec.md) | `Scene Bundle` 目录映射、编译器规则与校验明细 |
 | [Sidecar 与分级热生效协议](docs/hot-reload-protocol.md) | L1/L2/L3 执行顺序、`worker` 优雅排水、原子切换与回滚 |
 | [分阶段实施计划](docs/implementation-plan.md) | Phase 1~4 基础工程拆解与验收标准 |
@@ -316,6 +357,7 @@ AIHOT-Studio/
 - [x] **v3.1**：**多渠道分发与运维告警中心**（飞书 / 钉钉 / 企微 / Telegram / Webhook · 日报预览与定时推群 · 3 类告警防轰炸）
 - [x] **v3.2**：**AI 运营副驾驶**（提示词 A/B 双栏对比评测 · AI 自动发现行业信源与体检 · 定时巡检自动静默死链）
 - [x] **v3.3**：**开放插件生态与蓝图市场**（9 个官方内置插件 · 14 套垂直行业蓝图按 4 大领域筛选 · Git URL 一键安装 · `create:plugin` 脚手架）
+- [x] **v4（Phase 4.1～4.4）**：**原生多租户引擎**（Schema-per-Scene 强隔离 · 2 进程 / 24 线程 / 394.7 MB RSS 实测支撑 21 场景 · 9 ms 热重载 · 独立库迁移 CLI · 驾驶舱三模共存）
 
 ---
 
