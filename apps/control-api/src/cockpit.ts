@@ -45,8 +45,9 @@ export interface CockpitReport {
 
 export type CockpitQueryRunner = (databaseUrl: string, sql: string, pgContainer?: string) => Promise<string>;
 
-export function buildCockpitQuerySql(): string {
-  return `SELECT json_build_object(
+export function buildCockpitQuerySql(schema?: string): string {
+  const prefix = schema && /^[a-z_][a-z0-9_]*$/.test(schema) ? `SET search_path TO "${schema}", public; ` : "";
+  return `${prefix}SELECT json_build_object(
   'articlesTotal', (SELECT count(*) FROM articles),
   'articles24h', (SELECT count(*) FROM articles WHERE discovered_at >= now() - interval '24 hours'),
   'selectedTotal', (SELECT count(*) FROM selected_state WHERE in_set),
@@ -97,13 +98,15 @@ export async function collectSceneMetrics(
   databaseUrl: string | null,
   pgContainer?: string,
   runner: CockpitQueryRunner = defaultQueryRunner,
+  schema?: string,
 ): Promise<SceneCockpitMetrics> {
   if (!databaseUrl) {
     return emptyMetrics(sceneId, "未配置数据库连接");
   }
   try {
-    const stdout = await runner(databaseUrl, buildCockpitQuerySql(), pgContainer);
-    const parsed = JSON.parse(stdout.trim()) as Partial<SceneCockpitMetrics>;
+    const stdout = await runner(databaseUrl, buildCockpitQuerySql(schema), pgContainer);
+    const jsonLine = stdout.trim().split(/\r?\n/).pop() ?? "";
+    const parsed = JSON.parse(jsonLine) as Partial<SceneCockpitMetrics>;
     return {
       sceneId,
       available: true,
